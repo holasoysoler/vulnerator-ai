@@ -10,7 +10,7 @@ metadata:
     related_skills: [pentest-ooda, aws-pacu-privesc, l3-recon-pivot, ooda-report-handoff]
     # Cross-cutting: applies to any engagement with execution on the Kali. It is an ORIENTATION LENS
     # and a tagging taxonomy, not an attack procedure.
-    requires_tools: [mcp__kali_kali_run]
+    requires_tools: [mcp__kali_run]
 ---
 
 # ATT&CK as the language of the OODA loop

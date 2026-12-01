@@ -12,6 +12,8 @@ module exposes the same information from the files on disk:
 
 Only the ``session``, ``title``/``title_change`` and ``message`` record types are used;
 everything else (``custom``, ``model_usage``, ``thinking_level_change``, ...) is ignored.
+Message ids are positive integers (the console store keys on ``int``) and stay stable
+for the same source record, so re-parsing a transcript is idempotent.
 Session content is UNTRUSTED DATA: it is only parsed and transported, never executed.
 
 Session ids are resolved through the directory scan only; a caller-supplied id never
@@ -20,6 +22,7 @@ becomes a path component, so ``../`` traversal cannot select a file.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -38,6 +41,12 @@ _IMAGE_PART_TYPES = ("image", "image_url", "input_image")
 
 # How many unchanged transcripts keep their parsed message rows in memory.
 _ROWS_CACHE_MAX = 8
+
+
+def _hashed_id(value: str) -> int:
+    """Positive integer from a stable hash of ``value`` (never 0)."""
+    digest = hashlib.sha1(value.encode("utf-8")).hexdigest()[:15]
+    return int(digest, 16) or 1
 
 
 def _epoch(value: Any) -> float | None:
@@ -102,7 +111,7 @@ def _join_thinking(content: Any) -> str | None:
     return "\n".join(parts) if parts else None
 
 
-def _tool_calls(content: Any, message_id: str) -> list[dict[str, Any]]:
+def _tool_calls(content: Any, message_id: int | str) -> list[dict[str, Any]]:
     """Hermes/OpenAI-shaped tool calls from the ``toolCall`` parts of one message."""
     if not isinstance(content, list):
         return []
@@ -157,12 +166,28 @@ def _message_timestamp(record: dict[str, Any], message: dict[str, Any]) -> float
 
 
 def _message_id(record: dict[str, Any], message: dict[str, Any],
-                session_id: str, line_no: int) -> str:
+                session_id: str, line_no: int) -> int:
+    """Positive integer id for one message, stable for the same source record.
+
+    The console store keys messages through ``int(id)`` and drops anything else, so
+    omp's short hex runtime ids are converted from base 16; other ids are hashed.
+    """
     for source in (record.get("id"), message.get("id")):
-        if isinstance(source, str) and source:
-            return source
+        if isinstance(source, bool):
+            continue
+        if isinstance(source, int):
+            if source > 0:
+                return source
+            continue
+        if not isinstance(source, str) or not source:
+            continue
+        try:
+            number = int(source, 16)
+        except ValueError:
+            return _hashed_id(source)
+        return number if number > 0 else _hashed_id(source)
     # Stable within an unchanged transcript: the line number does not move.
-    return "%s:l%d" % (session_id, line_no)
+    return _hashed_id("%s:l%d" % (session_id, line_no))
 
 
 def _map_message(record: dict[str, Any], message: dict[str, Any],

@@ -10,7 +10,7 @@ metadata:
     related_skills: [pentest-ooda]
     # Conditional activation: it only appears if the Kali MCP's ACTION tool is present,
     # just like pentest-ooda. If there is no network to enumerate, this knowledge does NOT clutter the prompt.
-    requires_tools: [mcp__kali_kali_run]
+    requires_tools: [mcp__kali_run]
 ---
 
 # L3 recon and pivoting behind NAT

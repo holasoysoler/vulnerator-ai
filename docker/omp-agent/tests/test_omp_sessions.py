@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -57,9 +58,9 @@ class OmpSessionStoreTest(unittest.TestCase):
             record("title", title="Auto title", updatedAt="2026-12-01T10:00:00.000Z"),
             record("session", id="sess-1", timestamp="2026-12-01T09:59:58.000Z",
                    cwd="/work/project"),
-            message("u1", "root-1", "2026-12-01T10:00:01.000Z",
+            message("0a01", "root-1", "2026-12-01T10:00:01.000Z",
                     role="user", content=[{"type": "text", "text": "hello"}]),
-            record("message", id="a1", parentId="u1",
+            record("message", id="0a02", parentId="0a01",
                    timestamp="2026-12-01T10:00:02.000Z",
                    message={
                        "role": "assistant",
@@ -72,10 +73,10 @@ class OmpSessionStoreTest(unittest.TestCase):
                        ],
                        "stopReason": "toolUse",
                    }),
-            message("t1", "a1", "2026-12-01T10:00:03.000Z",
+            message("0a03", "0a02", "2026-12-01T10:00:03.000Z",
                     role="toolResult", content=[{"type": "text", "text": "file body"}],
                     toolCallId="call-1", toolName="read_file"),
-            record("message", id="a2", parentId="t1",
+            record("message", id="0a04", parentId="0a03",
                    timestamp="2026-12-01T10:00:04.000Z",
                    message={
                        "role": "assistant",
@@ -167,11 +168,11 @@ class OmpSessionStoreTest(unittest.TestCase):
 
         user, assistant, tool, final = rows
 
-        self.assertEqual(user["id"], "u1")
+        self.assertEqual(user["id"], int("0a01", 16))
         self.assertEqual(user["timestamp"], epoch("2026-12-01T10:00:01.000Z"))
         self.assertEqual(user["content"], "hello")
 
-        self.assertEqual(assistant["id"], "a1")
+        self.assertEqual(assistant["id"], int("0a02", 16))
         self.assertEqual(assistant["content"], "working")
         self.assertEqual(assistant["reasoning"], "plan the answer\nthen act")
         self.assertEqual(assistant["tool_calls"], [{
@@ -183,7 +184,7 @@ class OmpSessionStoreTest(unittest.TestCase):
             },
         }])
 
-        self.assertEqual(tool["id"], "t1")
+        self.assertEqual(tool["id"], int("0a03", 16))
         self.assertEqual(tool["role"], "tool")
         self.assertEqual(tool["tool_name"], "read_file")
         self.assertEqual(tool["tool_call_id"], "call-1")
@@ -215,11 +216,11 @@ class OmpSessionStoreTest(unittest.TestCase):
             record("message", id="sys", parentId=None,
                    timestamp="2026-12-01T10:00:01.000Z",
                    message={"role": "system", "content": "rules"}),
-            message("u1", None, "2026-12-01T10:00:02.000Z",
+            message("0a01", None, "2026-12-01T10:00:02.000Z",
                     role="user", content=[{"type": "text", "text": "hi"}]),
         ])
         rows = self.store().messages("sess-1")
-        self.assertEqual([row["id"] for row in rows], ["u1"])
+        self.assertEqual([row["id"] for row in rows], [int("0a01", 16)])
 
     # -- paging ------------------------------------------------------------
 
@@ -227,7 +228,7 @@ class OmpSessionStoreTest(unittest.TestCase):
         lines = [record("session", id="sess-page",
                         timestamp="2026-12-01T09:00:00.000Z", cwd="/work")]
         for index in range(1, 6):
-            lines.append(message("m%d" % index, None,
+            lines.append(message("0b%02d" % index, None,
                                  "2026-12-01T09:00:%02d.000Z" % index,
                                  role="user",
                                  content=[{"type": "text", "text": "m%d" % index}]))
@@ -237,9 +238,9 @@ class OmpSessionStoreTest(unittest.TestCase):
         self.paged_session()
         store = self.store()
         tail = store.messages("sess-page", order="latest", limit=2)
-        self.assertEqual([row["id"] for row in tail], ["m4", "m5"])
+        self.assertEqual([row["id"] for row in tail], [int("0b04", 16), int("0b05", 16)])
         older = store.messages("sess-page", order="latest", offset=2, limit=2)
-        self.assertEqual([row["id"] for row in older], ["m2", "m3"])
+        self.assertEqual([row["id"] for row in older], [int("0b02", 16), int("0b03", 16)])
         beyond = store.messages("sess-page", order="latest", offset=10, limit=2)
         self.assertEqual(beyond, [])
 
@@ -247,7 +248,7 @@ class OmpSessionStoreTest(unittest.TestCase):
         self.paged_session()
         store = self.store()
         page = store.messages("sess-page", order="oldest", offset=1, limit=2)
-        self.assertEqual([row["id"] for row in page], ["m2", "m3"])
+        self.assertEqual([row["id"] for row in page], [int("0b02", 16), int("0b03", 16)])
         self.assertEqual(store.messages("sess-page", order="oldest", limit=0), [])
         self.assertEqual(store.messages("sess-page", order="oldest", offset=5), [])
 
@@ -255,12 +256,46 @@ class OmpSessionStoreTest(unittest.TestCase):
         self.paged_session()
         path = self.root / "work" / "2026-12-01T09-00-00-000Z_sess-page.jsonl"
         store = self.store()
-        self.assertEqual([row["id"] for row in store.messages("sess-page")][-1], "m5")
+        self.assertEqual([row["id"] for row in store.messages("sess-page")][-1],
+                         int("0b05", 16))
         with path.open("a", encoding="utf-8") as handle:
-            handle.write(message("m6", None, "2026-12-01T09:00:06.000Z",
+            handle.write(message("0b06", None, "2026-12-01T09:00:06.000Z",
                                  role="user", content=[{"type": "text", "text": "m6"}]) + "\n")
-        self.assertEqual([row["id"] for row in store.messages("sess-page")][-1], "m6")
-        self.assertEqual(store.messages("sess-page", order="latest", limit=1)[0]["id"], "m6")
+        self.assertEqual([row["id"] for row in store.messages("sess-page")][-1],
+                         int("0b06", 16))
+        self.assertEqual(store.messages("sess-page", order="latest", limit=1)[0]["id"],
+                         int("0b06", 16))
+
+    def test_ids_are_positive_stable_and_unique(self) -> None:
+        self.make_session("ids", "2026-12-01T09-00-00-000Z_sess-ids.jsonl", [
+            record("session", id="sess-ids", timestamp="2026-12-01T09:00:00.000Z",
+                   cwd="/work"),
+            message("0a01", None, "2026-12-01T09:00:01.000Z",
+                    role="user", content=[{"type": "text", "text": "first"}]),
+            record("message", id="msg-alpha", parentId=None,
+                   timestamp="2026-12-01T09:00:02.000Z",
+                   message={"role": "user",
+                            "content": [{"type": "text", "text": "second"}]}),
+            record("message", parentId=None,
+                   timestamp="2026-12-01T09:00:03.000Z",
+                   message={"role": "user",
+                            "content": [{"type": "text", "text": "third"}]}),
+        ])
+        store = self.store()
+        first = [row["id"] for row in store.messages("sess-ids")]
+        self.assertEqual(len(first), 3)
+        for message_id in first:
+            self.assertIs(type(message_id), int)
+            self.assertGreater(message_id, 0)
+        self.assertEqual(len(set(first)), 3)
+        self.assertEqual(first[0], int("0a01", 16))
+        self.assertEqual(
+            first[1],
+            int(hashlib.sha1(b"msg-alpha").hexdigest()[:15], 16),
+        )
+        # Same file, same store and a fresh store: identical ids (idempotent re-parse).
+        self.assertEqual(first, [row["id"] for row in store.messages("sess-ids")])
+        self.assertEqual(first, [row["id"] for row in self.store().messages("sess-ids")])
 
     def test_bad_order_rejected(self) -> None:
         self.paged_session()

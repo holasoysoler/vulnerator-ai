@@ -228,7 +228,9 @@ class TraceStore:
             except (TypeError, ValueError):
                 continue
             msgs.append((float(m.get("timestamp") or 0), mid, m))
-        msgs.sort(key=lambda t: (t[1]))
+        # Chronological order: omp message ids are opaque (hex-derived), so sort by the
+        # wire timestamp first and use the id only as a stable tie-break.
+        msgs.sort(key=lambda t: (t[0], t[1]))
         inserted: list[dict[str, Any]] = []
         with self._lock:
             seen = self.seen_message_ids(session_id)

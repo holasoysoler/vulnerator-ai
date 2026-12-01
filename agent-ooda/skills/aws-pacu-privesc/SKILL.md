@@ -10,7 +10,7 @@ metadata:
     related_skills: [pentest-ooda, ooda-report-handoff, attack-navigation]
     # Conditional activation: appears when there is a shell on the Kali (Pacu is invoked via kali_run) and
     # the MCP's read-only IAM tools to verify paths without touching the account.
-    requires_tools: [mcp__kali_kali_run, mcp__kali_iam_enum, mcp__kali_iam_simulate]
+    requires_tools: [mcp__kali_run, mcp__kali_iam_enum, mcp__kali_iam_simulate]
 ---
 
 # Offensive AWS pentest with Pacu

@@ -45,8 +45,13 @@ TEXT_MAX = 64 * 1024
 SUMMARY_MAX = 240
 
 # Prefixes the agent uses to name the tools of each MCP server in the profile.
-_MCP_PREFIXES = ("mcp__kali_", "mcp__playwright_", "mcp__vulnerator_mcp_",
-                  "mcp_kali_", "mcp_playwright_", "mcp_")
+_MCP_PREFIXES = (
+    "mcp__",          # omp: mcp__kali_run -> kali_run
+    "mcp_kali_",      # legacy Hermes shape
+    "mcp_playwright_",
+    "mcp_vulnerator_",
+    "mcp_",
+)
 
 # Args fields that best summarize a call, in order of preference.
 _SUMMARY_KEYS = (

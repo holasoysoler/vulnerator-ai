@@ -221,6 +221,13 @@ class Registry:
 
 
 def _mcp_servers() -> list[dict[str, Any]]:
+    """MCP servers for THIS ACP session.
+
+    Verified on omp 19.4.0: an ACP session sees only the servers announced in
+    `session/new`; the profile's `mcp.json` is not consulted for ACP sessions (it exists for
+    the interactive TUI). Each entry therefore carries its transport explicitly, or the
+    agent rejects the session with "Unsupported MCP server transport: undefined".
+    """
     out: list[dict[str, Any]] = []
     for name, env in (
         ("kali", "OMP_MCP_KALI_URL"),
@@ -228,7 +235,7 @@ def _mcp_servers() -> list[dict[str, Any]]:
     ):
         url = os.environ.get(env, "")
         if url:
-            out.append({"name": name, "url": url})
+            out.append({"type": "http", "name": name, "url": url, "headers": []})
     return out
 
 

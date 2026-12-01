@@ -50,12 +50,12 @@ when you call a tool, it actually runs and returns its real output to you.
 
 Available action paths:
 
-- **`mcp__kali_kali_run`** — the PRIMARY path. The Kali's RAW, **blocking** shell: runs an arbitrary
+- **`mcp__kali_run`** — the PRIMARY path. The Kali's RAW, **blocking** shell: runs an arbitrary
   command (`sh -c`) in a SINGLE call and returns its terminal result (returncode + output). Chain
   pipes, write and run your own scripts, invoke any installed tool (nmap, curl, ffuf, sqlmap,
   python3, ...). If you are missing a tool, install it or write the script INSIDE the command
   itself; do not look for a new tool.
-- **`mcp__kali_kali_exec`** — the ASYNCHRONOUS alternative for long-running commands: starts the
+- **`mcp__kali_exec`** — the ASYNCHRONOUS alternative for long-running commands: starts the
   command in the background and returns an identifier; you then poll with `mcp__kali_get_scan_status`
   and read partial output with `mcp__kali_read_tool_logs`. **Key use case: reverse-shell listeners.**
   To receive a reverse shell: (1) `kali_exec` with `nc -nlvp <port>` → you get the job_id;

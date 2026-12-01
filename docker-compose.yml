@@ -36,6 +36,7 @@ services:
     build:
       context: .
       dockerfile: docker/api/Dockerfile
+    image: vulnerator-ai-api:dev
     environment:
       DATABASE_URL: postgresql://vulnerator:${POSTGRES_PASSWORD}@postgres:5432/vulnerator
       VULNERATOR_API_SERVER_KEY: ${VULNERATOR_API_SERVER_KEY:?VULNERATOR_API_SERVER_KEY is required - run ./install.sh}
@@ -58,6 +59,8 @@ services:
     build:
       context: .
       dockerfile: docker/mcp/Dockerfile
+    # Same tag scripts/register-mcp.py runs in stdio mode, so a rebuild serves both transports.
+    image: vulnerator-ai-mcp:dev
     command: ["--http"]
     environment:
       VULNERATOR_API_BASE_URL: http://vulnerator-api:8642

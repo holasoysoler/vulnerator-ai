@@ -1,82 +1,311 @@
-# vulnerator-ai
+<p align="center">
+  <img src="media/vulnerator-ai-wallpaper-desktop.jpeg" alt="VULNERATOR AI — cyberpunk key art: a hacker astronaut floating in orbit around a 'DATA HAVEN' station amid drifting servers and circuit boards, with the death-metal 'Vulnerator AI' logo and the taglines 'Unholy Pentest', 'offerings to the Kali' and 'summoned from the depths of the OODA abyss · mmxxvi'." width="880">
+</p>
 
-Advisory-only security knowledge stack: a findings store, an advisory corpus lookup, and
-MCP tools that expose both to an assistant.
+<p align="center">
+  <a href="https://github.com/irraz/vulnerator-ai/releases/latest">
+    <img src="https://img.shields.io/github/v/release/irraz/vulnerator-ai?style=for-the-badge&label=version&color=b03a3a&labelColor=0a0a0a" alt="Latest release">
+  </a>
+  &nbsp;
+  <a href="https://irraz.github.io/vulnerator-ai/">
+    <img src="https://img.shields.io/badge/website-irraz.github.io%2Fvulnerator--ai-b03a3a?style=for-the-badge&labelColor=0a0a0a" alt="Website">
+  </a>
+  &nbsp;
+  <a href="https://deepwiki.com/irraz/vulnerator-ai">
+    <img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki">
+  </a>
+  &nbsp;
+  <a href="https://discord.gg/AqDmcXp3c">
+    <img src="https://img.shields.io/badge/discord-join-b03a3a?style=for-the-badge&logo=discord&logoColor=white&labelColor=0a0a0a" alt="Discord">
+  </a>
+</p>
 
-Nothing in this stack scans, probes or contacts a target. Findings are records the
-assistant writes from evidence it already holds; guidance comes from the checked-in
-`purple-team/` corpus. There is no LLM proxy: the assistant driving the tools is the only
-model caller, and it brings its own provider key.
+<p align="center">
+  <a href="https://github.com/irraz/vulnerator-ai/actions/workflows/security.yml">
+    <img src="https://github.com/irraz/vulnerator-ai/workflows/Security%20Pipeline/badge.svg" alt="Security Pipeline">
+  </a>
+  &nbsp;
+  <a href="https://github.com/irraz/vulnerator-ai/actions/workflows/pr-checks.yml">
+    <img src="https://github.com/irraz/vulnerator-ai/workflows/PR%20Quality%20Checks/badge.svg" alt="PR Checks">
+  </a>
+  &nbsp;
+  <a href="https://github.com/irraz/vulnerator-ai/security/code-scanning">
+    <img src="https://img.shields.io/badge/CodeQL-enabled-success?style=flat-square&logo=github" alt="CodeQL">
+  </a>
+  &nbsp;
+  <a href=".github/SECURITY-PIPELINE.md">
+    <img src="https://img.shields.io/badge/security-pipeline-blue?style=flat-square&logo=security" alt="Security">
+  </a>
+</p>
 
-## What runs
+<p align="center">
+  <sub><b>Built with</b></sub>
+</p>
 
-| Service | Port | Role |
-| --- | --- | --- |
-| `postgres` | internal only | findings store (`findings` table) |
-| `vulnerator-api` | `8642` | findings CRUD, advisory lookup, SARIF/Markdown export; bearer-guarded |
-| `mcp` | `8770` (streamable HTTP at `/mcp`) | MCP tools over the API |
+<p align="center">
+  <a href="https://www.docker.com/">
+    <img src="https://img.shields.io/badge/Docker-containers-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker containers">
+  </a>
+  &nbsp;
+  <a href="docs/design.md">
+    <img src="https://img.shields.io/badge/omp-19.4.0-7A5CFF?style=for-the-badge" alt="omp 19.4.0">
+  </a>
+  &nbsp;
+  <a href="https://www.kali.org/">
+    <img src="https://img.shields.io/badge/Kali%20Linux-pentest%20runtime-557C94?style=for-the-badge&logo=kalilinux&logoColor=white" alt="Kali Linux">
+  </a>
+</p>
 
-`docker/mcp` also runs as **stdio** (`docker run -i ...`), which is how a local assistant
-registers it — no host port, no network surface of its own.
+<p align="center">
+  <sub>
+    Containerized with <a href="https://www.docker.com/">Docker</a> &middot;
+    driven by <a href="docs/design.md">omp</a> &middot;
+    tooling on <a href="https://www.kali.org/">Kali Linux</a>
+  </sub>
+</p>
 
-## Install
+---
+
+<p align="center">
+  <a href="https://youtu.be/XpCRds5raVs">
+    <img src="https://img.youtube.com/vi/XpCRds5raVs/maxresdefault.jpg" alt="Vulnerator-AI Demo Video" width="720">
+  </a>
+</p>
+
+<p align="center">
+  <sub>▶️ <a href="https://youtu.be/XpCRds5raVs"><b>Watch the demo</b></a> — OODA loop pentest in action</sub>
+</p>
+
+---
+
+OODA pentest driven by **omp** talking **directly** to a **Kali** container via MCP.
+
+## What it is
+
+`vulnerator-ai` runs an OODA (Observe-Orient-Decide-Act) pentest loop where
+the driving brain is **omp 19.4.0** (`omp-agent`, image `vulnerator-ai-omp:dev`) and the
+tools run on a Kali governed by an MCP server. omp decides what
+to run and launches it **directly** against the target through the Kali MCP.
+
+It is a deliberately minimal design: **no core, no REST API, no UI, no gates** — the agent talks
+straight to its MCP servers. The stack adds the Caido web-security toolkit, the MCP front door, an
+observer console and two live-screen containers (a visible browser and a Caido director), with the
+agent driving end to end. To bring everything up from scratch, follow
+**[`docs/RUNBOOK.md`](docs/RUNBOOK.md)**.
+
+## Architecture
+
+![Vulnerator AI system architecture: an MCP client (Claude Code / Kiro / BugTraceAI) drives a pentest THROUGH the vulnerator-mcp front door (MCP, :8700 internal), which forwards to omp-agent's :8642 runs API over HTTP Bearer; an external assistant can also trigger/observe the agent directly over :8642. omp-agent is the OODA brain, reasoning with mistralai/mistral-large on OpenRouter and driving the kali-mcp (:8900) and playwright-mcp (:8931) servers over MCP; kali runs the pentest tools against the authorized target and also drives the Caido web-security toolkit (caido:8080, internal network only) for proxy, Replay, HTTPQL history, Automate fuzzing and interception. ATT&CK is the Orient language of the loop.](docs/architecture.svg)
+
+- **kali** — deterministic runtime for pentest and collection tools (nmap, whatweb, nuclei, ffuf,
+  sqlmap, Prowler, ...) over a `kali-mcp` server (`:8900`).
+- **omp-agent** — **omp 19.4.0** as the OODA loop driver and client of both MCPs. The image runs
+  `omp acp` and a bridge that republishes the run lifecycle on `:8642` (`/health`,
+  `POST /v1/runs`, `GET /v1/runs/{id}`, SSE `/events`, `/steer`, `/stop`, plus the console's
+  `/api/sessions` feed). Built locally; the binary is staged by `build-local-images.sh`.
+- **playwright-mcp** — real browser (headless Chromium) over MCP (`:8931`), the web surface used by
+  the `web-pentest` skill.
+- **caido** — the [Caido](https://caido.io) web-security toolkit (proxy + Replay + HTTPQL history +
+  Automate fuzzing + interception), reached by `kali-mcp` over its GraphQL API on the internal
+  network (`http://caido:8080`, **not** published to the host). It powers the `caido_*` tools and
+  optional proxy capture of `kali_run` traffic; fully zero-touch (headless guest login, persistent
+  volume, pinned image). See **[`docs/caido.md`](docs/caido.md)**.
+- **vulnerator-mcp** — thin MCP **front door** over the `:8642` runs API so MCP clients
+  (Claude Code / Kiro, BugTraceAI, ...) can trigger/observe/steer/stop a run. **Up by default**;
+  it exposes **only** the runs lifecycle, never raw `kali_run` or a chat endpoint.
+- **vulnerator-web** — Vulnerator's own **web GUI** at **http://localhost:9100** (opt-in `web`
+  profile): live OODA terminal, Copilot (running tools, browser actions, Caido traffic),
+  Langfuse-style traces of every tool call, and PoCs with the OODA path that led to them and a
+  recorded terminal replay (`.cast` / `.md`). Observer only.
+  Terminal client: `python3 docker/web/vulnerator_watch.py`. See **[`docs/web-gui.md`](docs/web-gui.md)**.
+- **browser-view** — a *visible* Chromium (Xvfb + x11vnc + noVNC) that `playwright-mcp` drives over
+  CDP, so the agent's browsing is shown live in the console's **Screens** tab (`:6080`).
+- **caido-director** — a visible Chromium on the pre-authenticated Caido UI, driven by a controller
+  that re-enacts the agent's `caido_*` actions (opens the Replay session, types the HTTPQL filter,
+  opens the packet…), shown live in **Screens** (`:6090`).
+
+There is no separate agent dashboard or webapp: the old `:9119` and `:9120` URLs belonged to the
+removed runtime and no longer exist. The console is the only UI, and it only observes. See
+**[`docs/design.md`](docs/design.md)** for the full architecture and the curated Kali toolset.
+
+## Quick Start
+
+The installer is the fast path: the **only** thing you provide is your OpenRouter API key. It
+checks prerequisites (`docker`, `docker compose` v2, `openssl`), auto-generates the two secret
+tokens, writes the `.env` from the template, and brings the core stack up.
 
 ```sh
-./install.sh            # generates .env (mode 600) and brings the stack up
-./install.sh --no-up    # .env only
-./install.sh --rotate   # new secrets
+./install.sh
 ```
 
-No prompts: there is no API key to enter. The installer generates
-`VULNERATOR_API_SERVER_KEY`, `VULNERATOR_MCP_INBOUND_TOKEN` and `POSTGRES_PASSWORD`, and
-waits until all three services report healthy.
+> **macOS / Apple Silicon (and any Docker without buildx/containerd).** `install.sh` runs
+> `docker compose up -d --build`, which tries a **multi-arch** build (the compose declares
+> `platforms: [linux/arm64, linux/amd64]` for publishing). A default Docker Desktop build fails
+> with *"Multi-platform build is not supported for the docker driver"*. Build the images for your
+> own architecture first, then bring the stack up without rebuilding:
+>
+> ```sh
+> ./install.sh --no-up                        # writes .env only
+> ./build-local-images.sh                     # stages omp + builds the 6 images for your local arch
+> docker compose up -d --no-build             # add --profile web for the console
+> ```
+>
+> The script needs `omp` on the host PATH (it stages the binary into the image). Alternatively,
+> enable the **containerd image store** in Docker Desktop (Settings → General), which supports
+> multi-arch builds. See [`docs/RUNBOOK.md`](docs/RUNBOOK.md) §4.
 
-Then register the MCP server with the assistant:
+Then open the interactive agent or the console:
 
 ```sh
-python3 scripts/register-mcp.py   # updates /home/soler/.omp/agent/mcp.json, backs it up
+docker compose exec -it omp-agent omp                 # interactive TUI
+docker compose --profile web up -d                    # console at http://localhost:9100
 ```
 
-The assistant needs a restart (or `/mcp reconnect`) before the new tools appear.
+Useful installer flags: `--with-juice-shop` (also start the OWASP Juice Shop practice lab), `--no-up`
+(just write the `.env`), `--force` (overwrite an existing `.env`).
 
-## API
+### Let an AI assistant set it up for you
 
-Every `/v1/*` route requires `Authorization: Bearer $VULNERATOR_API_SERVER_KEY`;
-`/health` is open.
+Don't want to read any of this? Paste the block below to an LLM coding assistant (Claude Code,
+Kiro, Cursor, …) that has shell access in this repo. It tells the assistant everything it needs to
+install the stack and wire up the MCP server — you provide only your OpenRouter key when asked.
 
-| Route | Behavior |
+```text
+You are setting up the "vulnerator-ai" repo for me. Do the following, in order:
+
+1. From the repo root, run the installer:  ./install.sh
+   It is interactive and will ask for ONE value, OPENROUTER_API_KEY — ask me for it
+   and pass it through (or run it non-interactively as
+   `OPENROUTER_API_KEY=<the key> ./install.sh`). The installer auto-generates the two
+   secret tokens (OMP_API_SERVER_KEY, VULNERATOR_MCP_INBOUND_TOKEN), writes the .env,
+   and brings the core stack up (no Juice Shop lab, no web console). Do NOT invent or ask
+   me for the two tokens — the installer makes them.
+
+2. For the web console and live screens, bring up the `web` profile:
+       docker compose --profile web up -d
+   Wait until the stack is healthy, then verify with:  docker compose ps
+
+3. Register the local MCP server (stdio mode — zero network surface, no inbound token).
+   First build the image once:
+       docker build -f docker/mcp/Dockerfile -t vulnerator-ai-mcp:dev .
+   Then add this entry to my assistant's MCP config (mcpServers), filling OMP_API_SERVER_KEY
+   with the value the installer wrote into the repo's .env (read it from there, do not print it):
+       {
+         "mcpServers": {
+           "vulnerator-mcp": {
+             "command": "docker",
+             "args": [
+               "run", "-i", "--rm",
+               "--add-host", "host.docker.internal:host-gateway",
+               "-e", "OMP_API_SERVER_KEY",
+               "-e", "OMP_API_BASE_URL=http://host.docker.internal:8642",
+               "vulnerator-ai-mcp:dev"
+             ],
+             "env": { "OMP_API_SERVER_KEY": "<value from .env>" }
+           }
+         }
+       }
+
+4. Confirm the MCP tools are available (health(), start_pentest, get_run_status,
+   stream_run_events, steer_run, stop_run). Then tell me it's ready and remind me this engine
+   has NO scope-guard/consent/audit by default: it must be used only against authorized targets.
+```
+
+<details>
+<summary>Manual setup (without the installer)</summary>
+
+```sh
+cp .env.example .env
+# edit .env: set OPENROUTER_API_KEY, and generate the two tokens with `openssl rand -hex 32`:
+#   OMP_API_SERVER_KEY, VULNERATOR_MCP_INBOUND_TOKEN
+docker compose up -d --build                  # core stack
+docker compose --profile web up -d           # + console and live screens
+```
+
+Every variable is documented in **[`docs/configuration.md`](docs/configuration.md)**.
+</details>
+
+## Documentation
+
+The README is intentionally short. The detail lives under [`docs/`](docs/):
+
+| Topic | Doc |
 | --- | --- |
-| `GET /health` | liveness |
-| `POST /v1/findings` | record a finding |
-| `GET /v1/findings` | list with `severity`, `status`, `technique_id`, `limit`, `offset` |
-| `GET/PATCH/DELETE /v1/findings/{id}` | read, partial update, delete |
-| `POST /v1/advisory/lookup` | `query` or `technique_id` (exactly one), `limit` |
-| `GET /v1/reports/sarif` | SARIF 2.1.0 |
-| `GET /v1/reports/markdown` | Markdown grouped by severity |
+| Project website | [irraz.github.io/vulnerator-ai](https://irraz.github.io/vulnerator-ai/) |
+| Every `.env` variable, AWS creds, model selection | [`docs/configuration.md`](docs/configuration.md) |
+| Driving a pentest (TUI, MCP client, raw HTTP), the Juice Shop lab, clean restarts | [`docs/usage.md`](docs/usage.md) |
+| The no-guardrails model, opt-in scope-guard, MCP inbound token | [`docs/security.md`](docs/security.md) |
+| Model selection and the removal of the old automatic fallback | [`docs/llm-fallback.md`](docs/llm-fallback.md) |
+| Raw HTTP API reference (`:8642`) | [`docs/http-api.md`](docs/http-api.md) |
+| Architecture, OODA design, findings-store schema | [`docs/design.md`](docs/design.md) |
+| **Verifiable architecture map** (components, 21+6 MCP tools, compose, tests — every claim with `file:line`) | [`ARCHITECTURE_MAP.md`](ARCHITECTURE_MAP.md) |
+| Sample redacted deliverable | [`docs/example-report.md`](docs/example-report.md) |
+| Index of local security labs (PHP2Shell, Looney Tunables, Pinguinazo SSTI) | [`labs/README.md`](labs/README.md) |
 
-## MCP tools
+Worktree smoke test (YAML contracts, tools by AST, map annexes and SDK-free imports):
 
-`finding_record`, `finding_list`, `finding_get`, `finding_update`, `advisory_lookup`,
-`report_export`.
-
-## Configuration
-
-`.env` holds only the four values the installer manages:
-
-```
-VULNERATOR_API_SERVER_KEY=...
-VULNERATOR_MCP_INBOUND_TOKEN=...
-POSTGRES_PASSWORD=...
-VULNERATOR_PUBLISH_ADDR=0.0.0.0
+```sh
+env -u PYTHONPATH python3 scripts/smoke.py --check
 ```
 
-Overrides: `MCP_PUBLISH_ADDR` (default `127.0.0.1`) and `MCP_HTTP_PORT` (default `8770`).
-The API is published on `0.0.0.0` because the stdio MCP container reaches the host through
-`host.docker.internal`, which never reaches a `127.0.0.1`-bound listener; bearer auth
-guards it.
+The 6 test suites, separately: `env -u PYTHONPATH python3 scripts/smoke.py --tests` (or
+`bash scripts/run_tests.sh`; both fail if a suite directory is missing, mirroring the
+CI gate's `--strict-suites`).
 
-## Corpus
+## Models
 
-`purple-team/*.md` is baked into the API image and searched deterministically (substring
-scoring, no embeddings, no network). A technique id that is absent from the corpus returns
-no results rather than invented guidance.
+omp uses **Mistral Large 4** as its model (`OPENROUTER_MODEL` overrides it); the image entrypoint
+assigns the same model to every omp role. The old runtime's automatic cross-provider fallback is not
+carried over: a provider failure fails the run rather than silently switching models. See
+[`docs/llm-fallback.md`](docs/llm-fallback.md) for the override and the model comparison.
+
+## ⚠️ Security & authorized use
+
+> **By default this product has no guardrails: no scope-guard, no consent, no audit, no
+> authorization gate.** omp runs directly whatever it decides against the target. This is
+> **intentional.** Use it **only against explicitly authorized targets** and in a **controlled
+> environment**. All responsibility for the scope and for lawful use rests with the operator.
+
+There are two opt-in controls (a deterministic scope-guard for `kali_run`/`kali_exec`/`caido_request`/`caido_automate`, and the MCP
+inbound token). Neither is consent or a firewall. See **[`docs/security.md`](docs/security.md)** for
+what each does and does **not** cover.
+
+## Media & brand assets
+
+Official artwork lives in [`media/`](media/) (see [`media/README.md`](media/README.md) for the
+full catalog). Death-metal / cyberpunk identity — use it for wallpapers, stickers and shirts.
+There's also a theme song ([`media/vulnerator-ai-song.mp3`](media/vulnerator-ai-song.mp3), lyrics
+in [`docs/lyrics.md`](docs/lyrics.md)) — a nod to the project's death-metal band aesthetic.
+
+<p align="center">
+  <a href="media/vulnerator-ai-logo-transparent.png">
+    <img src="media/vulnerator-ai-logo-transparent.png" alt="Transparent logo (stickers / shirts)" height="150">
+  </a>
+  &nbsp;&nbsp;
+  <a href="media/vulnerator-ai-wallpaper-desktop.jpeg">
+    <img src="media/vulnerator-ai-wallpaper-desktop.jpeg" alt="Desktop wallpaper" height="150">
+  </a>
+  &nbsp;&nbsp;
+  <a href="media/vulnerator-ai-wallpaper-mobile.jpeg">
+    <img src="media/vulnerator-ai-wallpaper-mobile.jpeg" alt="Smartphone wallpaper" height="150">
+  </a>
+</p>
+
+<p align="center">
+  <sub>transparent logo (stickers / shirts) &middot; desktop wallpaper &middot; smartphone wallpaper</sub>
+</p>
+
+## 🤝 Sponsors
+
+We are grateful for the support of companies that believe in advancing cybersecurity
+knowledge and making security insights accessible to the community.
+
+<p align="center">
+  <a href="https://aktios.com/">
+    <img src="https://sjimnar.github.io/assets/images/aktios.avif" alt="Aktios" height="80">
+  </a>
+</p>
+
+**Special thanks to [Aktios](https://aktios.com/):** `vulnerator-ai` was born inside the
+Aktios cybersecurity team, and we extend our sincere gratitude for their continued support.
+Their commitment to cybersecurity made this project possible.

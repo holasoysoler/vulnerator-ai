@@ -45,7 +45,7 @@ the account you are AUTHORIZED to audit.
 
 | Variable | Required | Where to put it / how to get it |
 | --- | --- | --- |
-| `OMP_MODEL` / `OMP_MODEL_SLOW` / `OMP_MODEL_SMALL` / `OMP_MODEL_FALLBACK` | No | Cloud model selectors (`openrouter/<vendor>/<model>`). Empty = DeepSeek/GLM defaults. Only Chinese vendors are allowed; non-Chinese direct providers are disabled by the generated profile. |
+| `OMP_MODEL` / `OMP_MODEL_SLOW` / `OMP_MODEL_SMALL` / `OMP_MODEL_FALLBACK` | No | Cloud model selectors (`provider/model`). Empty = DeepSeek/GLM defaults on OpenRouter. A direct Chinese provider also works when omp is already authenticated to it (e.g. `deepseek/deepseek-v4-flash` after `omp auth`); non-Chinese direct providers are disabled by the generated profile. |
 | `OMP_LOCAL_BASE_URL` + `OMP_LOCAL_MODEL` | No | Set **both** to run entirely on a local OpenAI-compatible LLM (llama.cpp, vLLM, LM Studio, Ollama). Cloud fallback is disabled in this mode. |
 | `OMP_LOCAL_PROVIDER` | No | Provider id used in the generated selector (default `llamacpp`). |
 | `OMP_API_HOST_PORT` | No | HOST port where the agent's `:8642` API is published. Empty = `8642`. The container's internal port stays 8642. |

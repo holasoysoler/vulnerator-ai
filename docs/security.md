@@ -38,7 +38,8 @@ Turn it on:
 
    - `allow`: `{cidr}` matches an IP against a CIDR; `{host}` is a **literal** hostname match (no
      DNS, a suffix does not match). `deny` takes **priority** over `allow`. `ports` is optional:
-     when set, only those ports are allowed when the target carries one.
+     when set, every declared target must carry one of those ports (a target without a port is
+     blocked, so `ports` cannot be skipped); a target whose port cannot be parsed is blocked too.
 
 2. Uncomment the bind-mount in `docker-compose.yml` (kali service) so the file lands at
    `/scope/scope.json`, then recreate the service. Create `scope.json` **before** `docker compose

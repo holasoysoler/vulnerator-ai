@@ -1,1 +1,0 @@
-# aaa skill (fixture)

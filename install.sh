@@ -1,252 +1,190 @@
 #!/usr/bin/env bash
 # =============================================================================
-# install.sh — the "easy" installer for vulnerator-ai.
+# install.sh — vulnerator-ai: generate secrets, write .env and bring the stack up.
 # =============================================================================
-# The fast path: the ONLY thing the user must provide is OPENROUTER_API_KEY.
-# The script:
-#   1. Checks prerequisites (docker, docker compose v2, openssl).
-#   2. Reads OPENROUTER_API_KEY (from a prompt, the environment, or a flag).
-#   3. Auto-generates HERMES_API_SERVER_KEY and VULNERATOR_MCP_INBOUND_TOKEN
-#      (SEPARATE secrets).
-#   4. Builds the .env from .env.example, filling in only those three keys
-#      (everything else keeps the template defaults, comments included).
-#   5. Brings the default stack up (WITHOUT the Juice Shop lab) with
-#      docker compose up -d --build.
+# Not one prompt: nothing in the stack calls a model (omp is the only model caller
+# and reads its provider key from its own environment), so the installer only needs
+# to generate LOCAL secrets:
+#   VULNERATOR_API_SERVER_KEY   bearer for vulnerator-api (:8642)
+#   VULNERATOR_MCP_INBOUND_TOKEN inbound bearer for the HTTP MCP service (:8770)
+#   POSTGRES_PASSWORD           findings store
+#   VULNERATOR_PUBLISH_ADDR     where to publish the API (default 0.0.0.0)
 #
-# macOS / Apple Silicon (or any Docker WITHOUT buildx/containerd): step 5's
-# `docker compose up -d --build` attempts a MULTI-ARCH build (the compose declares
-# platforms: [linux/arm64, linux/amd64] for publishing) and fails with
-# "Multi-platform build is not supported for the docker driver". Instead run:
-#     ./install.sh --no-up        # writes .env only
-#     ./build-local-images.sh     # builds the 5 images for your local architecture
-#     docker compose up -d --no-build
-# Or enable the containerd image store in Docker Desktop (Settings -> General). See
-# docs/RUNBOOK.md section 4.
+# Re-running reuses the secrets already in .env; --rotate generates new ones.
+# No secret is ever echoed.
 #
 # Usage:
-#   ./install.sh                             # interactive: prompts for the OpenRouter key
-#   OPENROUTER_API_KEY=sk-... ./install.sh   # non-interactive (takes the key from the env)
-#   ./install.sh --with-juice-shop           # also brings up the OWASP Juice Shop lab (opt-in)
-#   ./install.sh --no-up                     # writes the .env but does NOT run docker
-#   ./install.sh --force                     # overwrites an existing .env
+#   ./install.sh              # write .env and docker compose up -d --build
+#   ./install.sh --no-up      # write .env only
+#   ./install.sh --rotate     # new secrets (Postgres keeps the old volume password,
+#                             # so also remove the volume if you rotate deliberately)
 # =============================================================================
 set -euo pipefail
 
-# --- Locate the repo directory (where this script lives) ---------------------
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+cd "$(dirname "$0")"
+umask 077
 
-ENV_FILE="$SCRIPT_DIR/.env"
-ENV_EXAMPLE="$SCRIPT_DIR/.env.example"
+ENV_FILE=".env"
+ENV_EXAMPLE=".env.example"
+HEALTH_TIMEOUT=300
+HEALTH_INTERVAL=5
 
-# --- Flags -------------------------------------------------------------------
-FORCE=0
+ROTATE=0
 NO_UP=0
-WITH_JUICE_SHOP=0
 
 usage() {
   cat <<'EOF'
-install.sh — easy installer for vulnerator-ai
+install.sh — vulnerator-ai installer
 
 Usage:
   ./install.sh [options]
 
 Options:
-  --force             Overwrite an existing .env (default: abort if .env exists).
-  --no-up             Generate the .env but do NOT run docker compose up.
-  --with-juice-shop   Also bring up the OWASP Juice Shop lab target (opt-in).
-  -h, --help          Show this help.
+  --rotate    Generate new secrets even when .env already holds values.
+  --no-up     Write .env only; do not run docker compose.
+  -h, --help  Show this help.
 
-The only value you must provide is OPENROUTER_API_KEY. It is read interactively,
-or taken from the OPENROUTER_API_KEY environment variable if already exported.
-HERMES_API_SERVER_KEY and VULNERATOR_MCP_INBOUND_TOKEN are generated automatically.
+Writes .env (mode 600) with VULNERATOR_API_SERVER_KEY, VULNERATOR_MCP_INBOUND_TOKEN,
+POSTGRES_PASSWORD and VULNERATOR_PUBLISH_ADDR, then builds and starts postgres,
+vulnerator-api and mcp and waits up to 300s for all three to report healthy.
+
+After a successful run, register the MCP server:
+  python3 scripts/register-mcp.py
 EOF
 }
 
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+info() { printf '==> %s\n' "$*"; }
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    --force) FORCE=1 ;;
+    --rotate) ROTATE=1 ;;
     --no-up) NO_UP=1 ;;
-    --with-juice-shop) WITH_JUICE_SHOP=1 ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "ERROR: unknown option '$1' (use --help)" >&2; exit 2 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      die "unknown option '$1'"
+      ;;
   esac
   shift
 done
 
-# --- Output helpers ----------------------------------------------------------
-info()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
-ok()    { printf '\033[1;32m OK\033[0m %s\n' "$*"; }
-warn()  { printf '\033[1;33m  !\033[0m %s\n' "$*" >&2; }
-die()   { printf '\033[1;31mERR\033[0m %s\n' "$*" >&2; exit 1; }
+# --- 1. Preflight ------------------------------------------------------------
+info "Checking prerequisites"
+command -v docker >/dev/null 2>&1 \
+  || die "docker is not installed or not on PATH (https://docs.docker.com/get-docker/)"
+docker compose version >/dev/null 2>&1 \
+  || die "the 'docker compose' v2 plugin is not available (https://docs.docker.com/compose/install/)"
+docker info >/dev/null 2>&1 \
+  || die "the docker daemon is not reachable (is Docker running?)"
+[ -f "$ENV_EXAMPLE" ] \
+  || die "$ENV_EXAMPLE is missing; run this script from the repo root"
 
-# --- 1. Prerequisites --------------------------------------------------------
-check_prereqs() {
-  info "Checking prerequisites..."
-
-  command -v docker >/dev/null 2>&1 \
-    || die "docker is not installed or not in PATH. Install Docker: https://docs.docker.com/get-docker/"
-
-  # docker compose v2 (plugin). The legacy 'docker-compose' (v1) is not supported.
-  if ! docker compose version >/dev/null 2>&1; then
-    die "the 'docker compose' v2 plugin is not available. Install/update Docker Desktop or the compose plugin: https://docs.docker.com/compose/install/"
+# --- 2. Secret generation ----------------------------------------------------
+gen_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import secrets; print(secrets.token_hex(32))'
+  else
+    die "neither openssl nor python3 is available to generate secrets"
   fi
-
-  command -v openssl >/dev/null 2>&1 \
-    || die "openssl is not installed or not in PATH (needed to generate the secret keys)."
-
-  [ -f "$ENV_EXAMPLE" ] \
-    || die ".env.example not found at $ENV_EXAMPLE. Run this script from the repo root."
-
-  ok "docker, docker compose v2 and openssl are available."
 }
 
-# --- 2. OPENROUTER_API_KEY ---------------------------------------------------
-# Resolution order: exported environment variable > interactive prompt.
-read_openrouter_key() {
-  if [ -n "${OPENROUTER_API_KEY:-}" ]; then
-    info "Using OPENROUTER_API_KEY from the environment."
-    return
-  fi
-
-  if [ ! -t 0 ]; then
-    die "OPENROUTER_API_KEY is not set and no interactive terminal is available. Export OPENROUTER_API_KEY and re-run, e.g.: OPENROUTER_API_KEY=sk-... ./install.sh"
-  fi
-
-  echo
-  info "Enter your OpenRouter API key (the LLM provider that reasons the OODA loop)."
-  info "Create one at https://openrouter.ai/keys"
-  # -s suppresses the on-screen echo; -r keeps backslashes literal.
-  printf 'OPENROUTER_API_KEY: '
-  read -rs OPENROUTER_API_KEY
-  echo
-  export OPENROUTER_API_KEY
+# --- 3. Reuse the secrets already in .env ------------------------------------
+env_get() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r' \
+    | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
 }
 
-# --- 2b. Recon / fingerprint API keys (OPTIONAL) -----------------------------
-# These are NOT required to bring the stack up. They enable two recon tools:
-#   - DNSDUMPSTER_API_KEY -> the `dns_recon` tool (DNS + attack-surface recon).
-#   - WPSCAN_API_TOKEN    -> CVE data in the `webtech_scan` tool (wpscan works without it).
-# Resolution order per key: exported environment variable > interactive prompt (Enter to
-# skip) > empty. A non-interactive run just leaves whatever the environment provided.
-read_recon_keys() {
-  # DNSDumpster
-  if [ -z "${DNSDUMPSTER_API_KEY:-}" ] && [ -t 0 ]; then
-    echo
-    info "OPTIONAL: DNSDumpster API key for the 'dns_recon' tool (DNS + attack surface)."
-    info "Free key at https://dnsdumpster.com/ — press Enter to skip."
-    printf 'DNSDUMPSTER_API_KEY (optional): '
-    read -rs DNSDUMPSTER_API_KEY
-    echo
-  fi
-  export DNSDUMPSTER_API_KEY="${DNSDUMPSTER_API_KEY:-}"
+API_KEY="$(env_get VULNERATOR_API_SERVER_KEY)"
+MCP_TOKEN="$(env_get VULNERATOR_MCP_INBOUND_TOKEN)"
+PG_PASSWORD="$(env_get POSTGRES_PASSWORD)"
+PUBLISH_ADDR="$(env_get VULNERATOR_PUBLISH_ADDR)"
 
-  # WPScan
-  if [ -z "${WPSCAN_API_TOKEN:-}" ] && [ -t 0 ]; then
-    echo
-    info "OPTIONAL: WPScan API token for 'webtech_scan' (adds CVE data; wpscan runs without it)."
-    info "Free token at https://wpscan.com/profile — press Enter to skip."
-    printf 'WPSCAN_API_TOKEN (optional): '
-    read -rs WPSCAN_API_TOKEN
-    echo
-  fi
-  export WPSCAN_API_TOKEN="${WPSCAN_API_TOKEN:-}"
-}
+if [ "$ROTATE" -eq 1 ]; then
+  info "Rotating secrets"
+  API_KEY=""
+  MCP_TOKEN=""
+  PG_PASSWORD=""
+fi
 
-# --- 3. Secret generation ----------------------------------------------------
-gen_secret() { openssl rand -hex 32; }
+[ -n "$API_KEY" ] || API_KEY="$(gen_secret)"
+[ -n "$MCP_TOKEN" ] || MCP_TOKEN="$(gen_secret)"
+[ -n "$PG_PASSWORD" ] || PG_PASSWORD="$(gen_secret)"
+[ -n "$PUBLISH_ADDR" ] || PUBLISH_ADDR="0.0.0.0"
 
-# --- 4. Build the .env -------------------------------------------------------
-# Copy .env.example (preserving comments and order) and substitute ONLY the lines
-# for the three managed keys. Every other variable stays as-is (defaults/empty).
-# awk receives the values via -v so they are never interpolated into the program,
-# avoiding any injection coming from the user-supplied API key.
-build_env() {
-  local openrouter_key="$1" hermes_key="$2" mcp_token="$3"
-  # Optional recon keys (may be empty); passed through to .env as-is.
-  local dnsdumpster_key="${4:-}" wpscan_token="${5:-}"
+# The three secrets must stay distinct (a hand-edited .env can collapse them).
+while [ "$MCP_TOKEN" = "$API_KEY" ]; do MCP_TOKEN="$(gen_secret)"; done
+while [ "$PG_PASSWORD" = "$API_KEY" ] || [ "$PG_PASSWORD" = "$MCP_TOKEN" ]; do
+  PG_PASSWORD="$(gen_secret)"
+done
 
-  info "Building .env from .env.example (required keys filled in; optional recon keys if provided)..."
+# --- 4. Write .env atomically ------------------------------------------------
+tmp=".env.tmp.$$"
+trap 'rm -f "$tmp"' EXIT
+{
+  printf 'VULNERATOR_API_SERVER_KEY=%s\n' "$API_KEY"
+  printf 'VULNERATOR_MCP_INBOUND_TOKEN=%s\n' "$MCP_TOKEN"
+  printf 'POSTGRES_PASSWORD=%s\n' "$PG_PASSWORD"
+  printf 'VULNERATOR_PUBLISH_ADDR=%s\n' "$PUBLISH_ADDR"
+} >"$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$ENV_FILE"
+trap - EXIT
+info ".env written (mode 600, 4 keys)"
 
-  awk -v ork="$openrouter_key" -v hk="$hermes_key" -v mt="$mcp_token" \
-      -v ddk="$dnsdumpster_key" -v wpt="$wpscan_token" '
-    /^OPENROUTER_API_KEY=/        { print "OPENROUTER_API_KEY=" ork;        next }
-    /^HERMES_API_SERVER_KEY=/     { print "HERMES_API_SERVER_KEY=" hk;      next }
-    /^VULNERATOR_MCP_INBOUND_TOKEN=/ { print "VULNERATOR_MCP_INBOUND_TOKEN=" mt; next }
-    /^DNSDUMPSTER_API_KEY=/       { print "DNSDUMPSTER_API_KEY=" ddk;       next }
-    /^WPSCAN_API_TOKEN=/          { print "WPSCAN_API_TOKEN=" wpt;          next }
-    { print }
-  ' "$ENV_EXAMPLE" > "$ENV_FILE.tmp"
-
-  # Sanity check: the three keys must have ended up with a non-empty value.
-  grep -q "^OPENROUTER_API_KEY=.\+"        "$ENV_FILE.tmp" || { rm -f "$ENV_FILE.tmp"; die "failed to write OPENROUTER_API_KEY into .env (is the key in .env.example?)."; }
-  grep -q "^HERMES_API_SERVER_KEY=.\+"     "$ENV_FILE.tmp" || { rm -f "$ENV_FILE.tmp"; die "failed to write HERMES_API_SERVER_KEY into .env."; }
-  grep -q "^VULNERATOR_MCP_INBOUND_TOKEN=.\+" "$ENV_FILE.tmp" || { rm -f "$ENV_FILE.tmp"; die "failed to write VULNERATOR_MCP_INBOUND_TOKEN into .env."; }
-
-  mv "$ENV_FILE.tmp" "$ENV_FILE"
-  chmod 600 "$ENV_FILE" 2>/dev/null || true
-  ok ".env written (OpenRouter key set; Hermes API key and MCP inbound token auto-generated)."
-}
+if [ "$NO_UP" -eq 1 ]; then
+  info "Skipping docker compose (--no-up)"
+  exit 0
+fi
 
 # --- 5. Bring the stack up ---------------------------------------------------
-compose_up() {
-  local -a compose_args=(compose)
-  if [ "$WITH_JUICE_SHOP" -eq 1 ]; then
-    compose_args+=(-f docker-compose.yml -f docker-compose.target.yml)
-    info "Bringing the stack up WITH the Juice Shop lab target..."
-  else
-    info "Bringing the default stack up (no Juice Shop lab)..."
-  fi
-  compose_args+=(up -d --build)
+info "Building and starting postgres, vulnerator-api and mcp"
+docker compose up -d --build
 
-  docker "${compose_args[@]}"
+# --- 6. Health gate ----------------------------------------------------------
+# `docker compose ps --format` renders an empty Health for containers without a
+# healthcheck; such a container counts as healthy while it is running.
+wait_healthy() {
+  local deadline=$((SECONDS + HEALTH_TIMEOUT))
+  local services healthy name health state
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    services=0
+    healthy=0
+    while IFS='|' read -r name health state; do
+      [ -n "$name" ] || continue
+      services=$((services + 1))
+      if [ "$health" = "healthy" ] || { [ -z "$health" ] && [ "$state" = "running" ]; }; then
+        healthy=$((healthy + 1))
+      fi
+    done < <(docker compose ps -a --format '{{.Name}}|{{.Health}}|{{.State}}' 2>/dev/null || true)
+    if [ "$services" -ge 3 ] && [ "$healthy" -eq "$services" ]; then
+      return 0
+    fi
+    sleep "$HEALTH_INTERVAL"
+  done
+  return 1
 }
 
-# --- Orchestration -----------------------------------------------------------
-main() {
-  check_prereqs
+if ! wait_healthy; then
+  echo >&2
+  echo "ERROR: the stack did not become healthy within ${HEALTH_TIMEOUT}s" >&2
+  docker compose ps -a >&2 || true
+  docker compose logs --tail=50 >&2 || true
+  exit 1
+fi
 
-  if [ -f "$ENV_FILE" ] && [ "$FORCE" -ne 1 ]; then
-    die ".env already exists at $ENV_FILE. Refusing to overwrite it. Re-run with --force to replace it, or delete it first."
-  fi
-
-  read_openrouter_key
-  [ -n "${OPENROUTER_API_KEY:-}" ] || die "OPENROUTER_API_KEY is empty. It is required in OpenRouter mode (the default)."
-
-  # Optional recon/fingerprint API keys (Enter to skip; empty is fine).
-  read_recon_keys
-
-  local hermes_key mcp_token
-  hermes_key="$(gen_secret)"
-  mcp_token="$(gen_secret)"
-
-  build_env "$OPENROUTER_API_KEY" "$hermes_key" "$mcp_token" \
-    "${DNSDUMPSTER_API_KEY:-}" "${WPSCAN_API_TOKEN:-}"
-
-  if [ "$NO_UP" -eq 1 ]; then
-    echo
-    ok "Done (--no-up): .env is ready. Bring the stack up yourself with: docker compose up -d --build"
-    return
-  fi
-
-  compose_up
-
-  # --- Final summary -------------------------------------------------------
-  echo
-  ok "vulnerator-ai is coming up."
-  echo
-  info "Secrets written to .env:"
-  echo "    - OPENROUTER_API_KEY           (the key you provided)"
-  echo "    - HERMES_API_SERVER_KEY        (auto-generated, 32-byte hex)"
-  echo "    - VULNERATOR_MCP_INBOUND_TOKEN (auto-generated, 32-byte hex)"
-  [ -n "${DNSDUMPSTER_API_KEY:-}" ] && echo "    - DNSDUMPSTER_API_KEY          (optional; enables dns_recon)"
-  [ -n "${WPSCAN_API_TOKEN:-}" ]    && echo "    - WPSCAN_API_TOKEN             (optional; CVE data in webtech_scan)"
-  echo
-  info "Open the interactive TUI once the containers are healthy:"
-  echo "    docker compose exec -it ooda-agent hermes chat"
-  echo
-  warn "This engine has NO scope-guard, consent or audit by default. Use it ONLY against"
-  warn "explicitly authorized targets and in a controlled environment. See docs/security.md."
-}
-
-main "$@"
+# --- 7. Summary --------------------------------------------------------------
+echo
+docker compose ps
+echo
+info "healthy. Endpoints:"
+printf '    API   http://127.0.0.1:8642/health\n'
+printf '    MCP   http://127.0.0.1:8770/healthz\n'
+echo
+info "Register the MCP server for your assistant: python3 scripts/register-mcp.py"

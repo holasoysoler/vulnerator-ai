@@ -113,3 +113,23 @@ def test_tail_events_returns_last_n_ascending():
     st = _loaded()
     tail = st.tail_events(fx.SID, 3)
     assert len(tail) == 3 and tail[-1]["seq"] == st.max_seq()
+
+
+def test_meta_aliases_map_created_at_parent_and_usage():
+    st = TraceStore()
+    st.upsert_session({
+        "id": "s-alias",
+        "parent_id": "s-parent",
+        "created_at": 123.0,
+        "source": "omp",
+        "model": "deepseek/deepseek-v4-flash",
+        "input_tokens": 7,
+        "output_tokens": 9,
+        "cost_usd": 0.01,
+    })
+    row = st.session("s-alias")
+    assert row["parent_id"] == "s-parent"
+    assert row["started_at"] == 123.0
+    assert row["source"] == "omp"
+    assert row["model"] == "deepseek/deepseek-v4-flash"
+    assert row["input_tokens"] == 7 and row["output_tokens"] == 9

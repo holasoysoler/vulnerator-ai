@@ -95,7 +95,7 @@ agent driving end to end. To bring everything up from scratch, follow
 
 ## Architecture
 
-![Vulnerator AI system architecture: an MCP client (Claude Code / Kiro / BugTraceAI) drives a pentest THROUGH the vulnerator-mcp front door (MCP, :8700 internal), which forwards to omp-agent's :8642 runs API over HTTP Bearer; an external assistant can also trigger/observe the agent directly over :8642. omp-agent is the OODA brain, reasoning with mistralai/mistral-large on OpenRouter and driving the kali-mcp (:8900) and playwright-mcp (:8931) servers over MCP; kali runs the pentest tools against the authorized target and also drives the Caido web-security toolkit (caido:8080, internal network only) for proxy, Replay, HTTPQL history, Automate fuzzing and interception. ATT&CK is the Orient language of the loop.](docs/architecture.svg)
+![Vulnerator AI system architecture: an MCP client (Claude Code / Kiro / BugTraceAI) drives a pentest THROUGH the vulnerator-mcp front door (MCP, :8700 internal), which forwards to omp-agent's :8642 runs API over HTTP Bearer; an external assistant can also trigger/observe the agent directly over :8642. omp-agent is the OODA brain, reasoning with DeepSeek V4.1 Flash on OpenRouter (Chinese models only) and driving the kali-mcp (:8900) and playwright-mcp (:8931) servers over MCP; kali runs the pentest tools against the authorized target and also drives the Caido web-security toolkit (caido:8080, internal network only) for proxy, Replay, HTTPQL history, Automate fuzzing and interception. ATT&CK is the Orient language of the loop.](docs/architecture.svg)
 
 - **kali** — deterministic runtime for pentest and collection tools (nmap, whatweb, nuclei, ffuf,
   sqlmap, Prowler, ...) over a `kali-mcp` server (`:8900`).
@@ -254,10 +254,13 @@ CI gate's `--strict-suites`).
 
 ## Models
 
-omp uses **Mistral Large 4** as its model (`OPENROUTER_MODEL` overrides it); the image entrypoint
-assigns the same model to every omp role. The old runtime's automatic cross-provider fallback is not
-carried over: a provider failure fails the run rather than silently switching models. See
-[`docs/llm-fallback.md`](docs/llm-fallback.md) for the override and the model comparison.
+omp reasons with **Chinese models only** by default (DeepSeek V4.1 Flash primary, DeepSeek V4
+Pro for slow/plan, GLM-5.3 Flash for small/utility roles, GLM-5.3 as the explicit fallback). The
+entrypoint generates the profile through `docker/omp-agent/profile.py`: every role is an explicit
+selector, non-Chinese direct providers are disabled, and the judge/search fallback chains are
+closed. A **local LLM** (llama.cpp, vLLM, LM Studio or Ollama, OpenAI-compatible) can replace the
+cloud entirely with `OMP_LOCAL_BASE_URL` + `OMP_LOCAL_MODEL`; cloud fallback is then disabled.
+See [`docs/llm-fallback.md`](docs/llm-fallback.md).
 
 ## ⚠️ Security & authorized use
 

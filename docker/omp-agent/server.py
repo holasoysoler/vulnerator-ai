@@ -422,8 +422,15 @@ async def stop_run(run_id: str) -> dict[str, Any]:
 async def list_sessions(
     limit: int = Query(default=50, ge=1, le=500),
     include_children: bool = Query(default=True),
+    scope: str = Query(default="all", pattern="^(all|engagement)$"),
 ) -> dict[str, Any]:
-    rows = _state["registry"].store.list_sessions(limit=limit, include_children=include_children)
+    registry = _state["registry"]
+    rows = registry.store.list_sessions(limit=limit, include_children=include_children)
+    run_sessions = {run.session_id for run in registry.runs.values()}
+    for row in rows:
+        row["origin"] = "run" if row["id"] in run_sessions else "tui"
+    if scope == "engagement":
+        rows = [row for row in rows if row["origin"] == "run"]
     return {"data": rows}
 
 

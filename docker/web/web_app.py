@@ -4,6 +4,7 @@ Serves an operator console (``static/``) and its API:
 
   GET /healthz                               process liveness (NO auth, exact match)
   GET /api/status                            agent/ingest/Caido + live-screen ports
+  GET /api/copilot                           Copilot cards: running tools, browser page, findings
   GET /api/sessions                          sessions (includes subagents) with counters
   GET /api/sessions/{sid}                    a single session
   GET /api/sessions/{sid}/events             events (``after``/``tail``/``kinds``/``limit``)
@@ -82,7 +83,7 @@ class Settings:
         self.password = _env("VULNERATOR_WEB_PASSWORD", "vulnerator")
         self.db_path = _env("VULNERATOR_WEB_DB", "/data/vulnerator-web.db")
         self.poc_dir = _env("VULNERATOR_WEB_POC_DIR", "/data/pocs")
-        self.poll = float(_env("VULNERATOR_WEB_POLL_SECONDS", "1.5") or 1.5)
+        self.poll = float(_env("VULNERATOR_WEB_POLL_SECONDS", "0.75") or 0.75)
         self.caido_feed = _env("VULNERATOR_WEB_CAIDO_FEED", "1").lower() not in ("0", "false", "no", "off")
         # Live screens (for presentations): Caido UI and, later on, the browser.
         self.caido_ui_port = _env("CAIDO_UI_PUBLIC_PORT")
@@ -423,6 +424,48 @@ async def api_status(request: Request) -> Response:
     })
 
 
+def build_copilot(store: Any, session_id: str | None = None) -> dict[str, Any]:
+    """The Copilot contract: one answer for the cards, computed from the store.
+
+    Server-side on purpose: the console, the terminal client and external assistants all read
+    the same aggregates, and the browser fields come from the ingest-time ``extra`` (no raw
+    output parsing per client).
+    """
+    if not session_id:
+        recent = store.list_sessions(limit=1)
+        session_id = recent[0]["id"] if recent else None
+    session = store.session(session_id) if session_id else None
+    if session is None:
+        return {"session": None, "running": [], "browser": None, "findings": 0, "max_seq": store.max_seq()}
+    spans = store.spans(session_id)
+    running = [
+        {"call_id": sp.get("call_id"), "tool": sp.get("tool_display") or sp.get("tool"),
+         "category": sp.get("category"), "summary": sp.get("summary"),
+         "started_at": sp.get("started_at")}
+        for sp in spans if sp.get("status") == "running"
+    ]
+    browser_ev = store.last_category_event(session_id, "browser")
+    extra = (browser_ev or {}).get("extra") if isinstance((browser_ev or {}).get("extra"), dict) else {}
+    browser = None
+    if extra.get("url") or extra.get("title"):
+        browser = {"url": extra.get("url"), "title": extra.get("title"),
+                   "tool": (browser_ev or {}).get("tool_display"), "ts": (browser_ev or {}).get("ts")}
+    return {
+        "session": session,
+        "running": running,
+        "browser": browser,
+        "findings": sum(1 for sp in spans if sp.get("category") == "finding"),
+        "max_seq": store.max_seq(),
+    }
+
+
+async def api_copilot(request: Request) -> Response:
+    """Copilot cards for one session (default: the newest)."""
+    st = _state(request)
+    payload = build_copilot(st.store, request.query_params.get("session_id"))
+    return JSONResponse(payload, status_code=200 if payload.get("session") else 404)
+
+
 async def api_sessions(request: Request) -> Response:
     limit = _int(request.query_params.get("limit"), 100, 1, 1000)
     return JSONResponse({"data": _state(request).store.list_sessions(limit)})
@@ -761,6 +804,7 @@ def create_app(settings: Optional[Settings] = None) -> Starlette:
         Route("/login", login_page, methods=["GET", "POST"]),
         Route("/logout", logout),
         Route("/api/status", api_status),
+        Route("/api/copilot", api_copilot),
         Route("/api/sessions", api_sessions),
         Route("/api/sessions/{sid}", api_session),
         Route("/api/sessions/{sid}/events", api_session_events),

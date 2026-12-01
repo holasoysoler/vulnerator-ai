@@ -11,9 +11,8 @@
 interactive TUI (`docker compose exec -it omp-agent omp`).
 
 **Role of the external caller: trigger and observer, not brain.** The one that reasons and runs the
-pentest is omp (using the OpenRouter model selected by the profile, `mistralai/mistral-large-4-0`
-by default, chosen on purpose because Claude-class models reject the offensive framing of
-authorized pentesting). The caller only sends the engagement prompt and reads the events; it must
+pentest is omp (using the Chinese model selected by the profile — DeepSeek V4.1 Flash by
+default; `OMP_MODEL*` overrides it, and `OMP_LOCAL_*` switches to a local LLM). The caller only sends the engagement prompt and reads the events; it must
 **not** try to "think" the pentest or reinterpret the Kali tools.
 
 **Authentication:** every `/v1/*` and `/api/*` call carries

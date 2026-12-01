@@ -800,10 +800,12 @@
       const action = String(ev.tool_display || ev.tool || "").replace(/^browser_/, "");
       let res = "";
       if (c && c.result) {
+        const x = c.result.extra || {};
         const out = outputText(c.result.text);
         const url = out.match(/Page URL:\s*(\S+)/);
         const title = out.match(/Page Title:\s*(.+)/);
-        res = url ? url[1] + (title ? " · " + title[1] : "") : oneLine(out, 120);
+        res = x.url ? x.url + (x.title ? " · " + x.title : "")
+          : url ? url[1] + (title ? " · " + title[1] : "") : oneLine(out, 120);
       }
       br.append(h("li", null,
         h("span", { class: "tm" }, fmtTime(ev.ts)),

@@ -126,3 +126,22 @@ def test_content_parts_and_untrusted_html_kept_as_text():
            "content": [{"type": "text", "text": "<img src=x onerror=alert(1)>"}]}
     ev = em.message_to_events("s", msg)[0]
     assert ev["text"] == "<img src=x onerror=alert(1)>"  # verbatim: the frontend renders it as text
+
+
+def test_browser_result_carries_structured_page_extra():
+    events = em.message_to_events(fx.SID, {
+        "id": 900, "timestamp": 90.0, "role": "tool",
+        "tool_name": "mcp_playwright_browser_navigate", "tool_call_id": "call_nav",
+        "content": "Page URL: http://shop.example.com/item?id=1\nPage Title: Shop item",
+    })
+    result = [e for e in events if e["kind"] == em.KIND_TOOL_RESULT][0]
+    assert result["category"] == "browser"
+    assert result["extra"] == {"url": "http://shop.example.com/item?id=1", "title": "Shop item"}
+
+
+def test_shell_result_has_no_page_extra():
+    events = em.message_to_events(fx.SID, {
+        "id": 901, "timestamp": 91.0, "role": "tool", "tool_name": "mcp_kali_kali_run",
+        "tool_call_id": "c", "content": "Page URL: not-a-page",
+    })
+    assert events[0].get("extra") is None

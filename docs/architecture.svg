@@ -114,7 +114,7 @@
 
   <!-- reasoning model note -->
   <rect x="366" y="594" width="426" height="56" rx="4" fill="#0e0e0e" stroke="#8a4a4a" stroke-width="1.1"/>
-  <text x="382" y="615" fill="#e8a0a0" font-size="11" font-weight="700">reasoning model &#8594; mistralai/mistral-large (via OpenRouter)</text>
+  <text x="382" y="615" fill="#e8a0a0" font-size="11" font-weight="700">reasoning model &#8594; DeepSeek V4.1 Flash (via OpenRouter)</text>
   <text x="382" y="632" fill="#9a7a7a" font-size="9.5">chosen on purpose: accepts the authorized-offensive framing</text>
   <text x="382" y="645" fill="#8a6a6a" font-size="9">stateless completions &#183; N parallel calls per OODA cycle</text>
 
@@ -174,7 +174,7 @@
   <!-- ===================== OPENROUTER (external cloud) ===================== -->
   <rect x="344" y="700" width="330" height="92" rx="6" fill="#0a0a0a" stroke="#8a4a4a" stroke-width="1.5"/>
   <text x="368" y="726" fill="#e8a0a0" font-size="14" font-weight="700" letter-spacing="1">&#9729; OPENROUTER (remote LLM)</text>
-  <text x="368" y="746" fill="#9a7a7a" font-size="10.5">serves mistralai/mistral-large to omp</text>
+  <text x="368" y="746" fill="#9a7a7a" font-size="10.5">serves Chinese models to omp</text>
   <text x="368" y="763" fill="#8a6a6a" font-size="9.5">key: OPENROUTER_API_KEY (required, fail-closed)</text>
   <text x="368" y="779" fill="#6a6a6a" font-size="9">the ONLY call that leaves the host (outbound HTTPS)</text>
 

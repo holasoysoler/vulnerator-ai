@@ -40,8 +40,9 @@ the other six services.
 - **Docker** + **docker compose v2** (`docker compose version`).
 - Internet access (to pull images and for omp to call OpenRouter).
 - Disk: ~4-6 GB of images. The `omp-agent` image carries the ~317 MB omp binary.
-- An **OpenRouter** key with credit (omp's brain). `OPENROUTER_MODEL` is optional; there is no
-  local-inference mode.
+- An **OpenRouter** key with credit (omp's brain), **or** a local OpenAI-compatible LLM
+  (`OMP_LOCAL_BASE_URL` + `OMP_LOCAL_MODEL`). Cloud mode uses Chinese models only by default
+  (`OMP_MODEL*` overrides them).
 - **`omp` on the host PATH** for `build-local-images.sh` only: the script stages the binary into
   `docker/omp-agent/bin/omp` (gitignored) before building the image.
 
@@ -84,8 +85,8 @@ CAIDO_PROXY_CAPTURE=1
 ```
 
 **Optional** (they have sensible defaults; see `.env.example` for all of them):
-`VULNERATOR_WEB_PASSWORD` (console login; defaults to `vulnerator`), `OPENROUTER_MODEL`
-(primary model override), `OMP_API_HOST_PORT`, `CAIDO_DIRECTOR_STEP` (director pacing),
+`VULNERATOR_WEB_PASSWORD` (console login; defaults to `vulnerator`), `OMP_MODEL*`
+(Chinese model overrides), `OMP_LOCAL_*` (local LLM), `OMP_API_HOST_PORT`, `CAIDO_DIRECTOR_STEP` (director pacing),
 `*_HOST_PORT` ports.
 
 The `.env` is in `.gitignore` — **it is never committed**.

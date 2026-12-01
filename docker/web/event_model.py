@@ -21,6 +21,7 @@ text (``textContent``), never as HTML.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Iterable
 
 import ooda_parse
@@ -43,6 +44,11 @@ KINDS = (
 TEXT_MAX = 64 * 1024
 # Cap on the one-line summary shown in lists/terminal.
 SUMMARY_MAX = 240
+
+# Playwright MCP prints these lines on every navigation/snapshot; parsed once here so every
+# consumer reads the same structured fields (``extra``) instead of re-parsing raw text.
+_BROWSER_URL = re.compile(r"Page URL:\s*(\S+)")
+_BROWSER_TITLE = re.compile(r"Page Title:\s*([^\n\r]+)")
 
 # Prefixes the agent uses to name the tools of each MCP server in the profile.
 _MCP_PREFIXES = (
@@ -88,6 +94,22 @@ def tool_display_name(name: str | None) -> str:
         if n.startswith(prefix) and len(n) > len(prefix):
             return n[len(prefix):]
     return n
+
+
+def browser_extra(name: str | None, text: str | None) -> dict[str, str] | None:
+    """Structured page for a browser tool result, or None when the output has none."""
+    if tool_category(name) != "browser" or not text:
+        return None
+    url = _BROWSER_URL.search(text)
+    title = _BROWSER_TITLE.search(text)
+    if not url and not title:
+        return None
+    extra: dict[str, str] = {}
+    if url:
+        extra["url"] = url.group(1)
+    if title:
+        extra["title"] = title.group(1).strip()
+    return extra
 
 
 def tool_category(name: str | None) -> str:
@@ -256,10 +278,11 @@ def message_to_events(session_id: str, message: dict[str, Any]) -> list[dict[str
     elif role == "tool":
         name = message.get("tool_name") or ""
         text, trunc = clip(content_text(message.get("content")))
+        extra = browser_extra(name, text)
         emit("result", KIND_TOOL_RESULT, tool=name, tool_display=tool_display_name(name),
              category=tool_category(name), call_id=str(message.get("tool_call_id") or ""),
              text=text, truncated=trunc, summary=one_line(text),
-             error=looks_like_error(text))
+             error=looks_like_error(text), extra=extra)
 
     return events
 

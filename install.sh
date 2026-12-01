@@ -104,6 +104,12 @@ check_prereqs() {
 # --- 2. OPENROUTER_API_KEY ---------------------------------------------------
 # Resolution order: exported environment variable > interactive prompt.
 read_openrouter_key() {
+  if [ -n "${OMP_LOCAL_BASE_URL:-}" ] && [ -n "${OMP_LOCAL_MODEL:-}" ]; then
+    info "Local LLM mode: OPENROUTER_API_KEY is not required."
+    OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
+    return
+  fi
+
   if [ -n "${OPENROUTER_API_KEY:-}" ]; then
     info "Using OPENROUTER_API_KEY from the environment."
     return
@@ -169,17 +175,30 @@ build_env() {
   info "Building .env from .env.example (required keys filled in; optional recon keys if provided)..."
 
   awk -v ork="$openrouter_key" -v hk="$agent_key" -v mt="$mcp_token" \
-      -v ddk="$dnsdumpster_key" -v wpt="$wpscan_token" '
+      -v ddk="$dnsdumpster_key" -v wpt="$wpscan_token" \
+      -v mdefault="${OMP_MODEL:-}" -v mslow="${OMP_MODEL_SLOW:-}" \
+      -v msmall="${OMP_MODEL_SMALL:-}" -v mfallback="${OMP_MODEL_FALLBACK:-}" \
+      -v lurl="${OMP_LOCAL_BASE_URL:-}" -v lmodel="${OMP_LOCAL_MODEL:-}" \
+      -v lprovider="${OMP_LOCAL_PROVIDER:-}" '
     /^OPENROUTER_API_KEY=/        { print "OPENROUTER_API_KEY=" ork;        next }
     /^OMP_API_SERVER_KEY=/     { print "OMP_API_SERVER_KEY=" hk;      next }
     /^VULNERATOR_MCP_INBOUND_TOKEN=/ { print "VULNERATOR_MCP_INBOUND_TOKEN=" mt; next }
     /^DNSDUMPSTER_API_KEY=/       { print "DNSDUMPSTER_API_KEY=" ddk;       next }
     /^WPSCAN_API_TOKEN=/          { print "WPSCAN_API_TOKEN=" wpt;          next }
+    /^OMP_MODEL=/                 { print "OMP_MODEL=" mdefault;             next }
+    /^OMP_MODEL_SLOW=/            { print "OMP_MODEL_SLOW=" mslow;          next }
+    /^OMP_MODEL_SMALL=/           { print "OMP_MODEL_SMALL=" msmall;        next }
+    /^OMP_MODEL_FALLBACK=/        { print "OMP_MODEL_FALLBACK=" mfallback;  next }
+    /^OMP_LOCAL_BASE_URL=/        { print "OMP_LOCAL_BASE_URL=" lurl;       next }
+    /^OMP_LOCAL_MODEL=/           { print "OMP_LOCAL_MODEL=" lmodel;        next }
+    /^OMP_LOCAL_PROVIDER=/        { print "OMP_LOCAL_PROVIDER=" lprovider;  next }
     { print }
   ' "$ENV_EXAMPLE" > "$ENV_FILE.tmp"
 
   # Sanity check: the three keys must have ended up with a non-empty value.
-  grep -q "^OPENROUTER_API_KEY=.\+"        "$ENV_FILE.tmp" || { rm -f "$ENV_FILE.tmp"; die "failed to write OPENROUTER_API_KEY into .env (is the key in .env.example?)."; }
+  if [ -z "${OMP_LOCAL_BASE_URL:-}" ] || [ -z "${OMP_LOCAL_MODEL:-}" ]; then
+    grep -q "^OPENROUTER_API_KEY=.\+" "$ENV_FILE.tmp" || { rm -f "$ENV_FILE.tmp"; die "failed to write OPENROUTER_API_KEY into .env (is the key in .env.example?)."; }
+  fi
   grep -q "^OMP_API_SERVER_KEY=.\+"     "$ENV_FILE.tmp" || { rm -f "$ENV_FILE.tmp"; die "failed to write OMP_API_SERVER_KEY into .env."; }
   grep -q "^VULNERATOR_MCP_INBOUND_TOKEN=.\+" "$ENV_FILE.tmp" || { rm -f "$ENV_FILE.tmp"; die "failed to write VULNERATOR_MCP_INBOUND_TOKEN into .env."; }
 
@@ -204,6 +223,16 @@ compose_up() {
 
 # --- Orchestration -----------------------------------------------------------
 main() {
+  # A local-model deployment may already be declared in the .env being regenerated.
+  [ -n "${OMP_LOCAL_BASE_URL:-}" ] || OMP_LOCAL_BASE_URL="$(env_get OMP_LOCAL_BASE_URL)"
+  [ -n "${OMP_LOCAL_MODEL:-}" ]    || OMP_LOCAL_MODEL="$(env_get OMP_LOCAL_MODEL)"
+  [ -n "${OMP_LOCAL_PROVIDER:-}" ] || OMP_LOCAL_PROVIDER="$(env_get OMP_LOCAL_PROVIDER)"
+  [ -n "${OMP_MODEL:-}" ]          || OMP_MODEL="$(env_get OMP_MODEL)"
+  [ -n "${OMP_MODEL_SLOW:-}" ]     || OMP_MODEL_SLOW="$(env_get OMP_MODEL_SLOW)"
+  [ -n "${OMP_MODEL_SMALL:-}" ]    || OMP_MODEL_SMALL="$(env_get OMP_MODEL_SMALL)"
+  [ -n "${OMP_MODEL_FALLBACK:-}" ] || OMP_MODEL_FALLBACK="$(env_get OMP_MODEL_FALLBACK)"
+  export OMP_LOCAL_BASE_URL OMP_LOCAL_MODEL OMP_LOCAL_PROVIDER
+  export OMP_MODEL OMP_MODEL_SLOW OMP_MODEL_SMALL OMP_MODEL_FALLBACK
   check_prereqs
 
   if [ -f "$ENV_FILE" ] && [ "$FORCE" -ne 1 ]; then
@@ -211,7 +240,9 @@ main() {
   fi
 
   read_openrouter_key
-  [ -n "${OPENROUTER_API_KEY:-}" ] || die "OPENROUTER_API_KEY is empty. It is required in OpenRouter mode (the default)."
+  if { [ -z "${OMP_LOCAL_BASE_URL:-}" ] || [ -z "${OMP_LOCAL_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ]; then
+    die "no model source: set OPENROUTER_API_KEY (cloud Chinese models) or OMP_LOCAL_BASE_URL+OMP_LOCAL_MODEL (local LLM)."
+  fi
 
   # Optional recon/fingerprint API keys (Enter to skip; empty is fine).
   read_recon_keys
@@ -234,6 +265,8 @@ main() {
   # --- Final summary -------------------------------------------------------
   echo
   ok "vulnerator-ai is coming up."
+  echo
+  info "Model source: $([ -n "${OMP_LOCAL_BASE_URL:-}" ] && echo "local LLM ($OMP_LOCAL_BASE_URL / $OMP_LOCAL_MODEL)" || echo "OpenRouter (Chinese models)")"
   echo
   info "Secrets written to .env:"
   echo "    - OPENROUTER_API_KEY           (the key you provided)"

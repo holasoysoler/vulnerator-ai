@@ -105,8 +105,10 @@ CREATE TABLE IF NOT EXISTS seen_messages (
 
 # Agent session fields (``_session_response``) -> local column.
 _SESSION_FIELDS = {
-    "parent_session_id": "parent_id", "title": "title", "source": "source", "model": "model",
-    "started_at": "started_at", "ended_at": "ended_at", "end_reason": "end_reason",
+    "parent_session_id": "parent_id", "parent_id": "parent_id",
+    "title": "title", "source": "source", "model": "model",
+    "started_at": "started_at", "created_at": "started_at",
+    "ended_at": "ended_at", "end_reason": "end_reason",
     "last_active": "last_active", "message_count": "message_count",
     "tool_call_count": "tool_call_count", "input_tokens": "input_tokens",
     "output_tokens": "output_tokens", "preview": "preview",
@@ -361,6 +363,15 @@ class TraceStore:
         with self._lock:
             row = self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()
         return int(row[0])
+
+    def last_category_event(self, session_id: str, category: str) -> Optional[dict[str, Any]]:
+        """Newest event of one category in a session (extra included), or None."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM events WHERE session_id=? AND category=? ORDER BY seq DESC LIMIT 1",
+                (session_id, category),
+            ).fetchone()
+        return row_to_event(row) if row is not None else None
 
     def events(
         self,

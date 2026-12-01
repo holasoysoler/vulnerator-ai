@@ -185,6 +185,7 @@ class SessionIngestor:
 
     async def run(self) -> None:
         version_checked = 0.0
+        previous: tuple | None = None
         while True:
             try:
                 if time.time() - version_checked > 60:
@@ -198,6 +199,12 @@ class SessionIngestor:
             except Exception as exc:  # network/shape: reflected in status, the loop continues
                 self.status.update(ok=False, last_error=em.one_line(str(exc), 300))
             self.status["last_poll"] = time.time()
+            # A reachability/version/session-count change wakes the SSE streams even when no new
+            # event was ingested, so the header pills and the session list refresh promptly.
+            signature = (self.status["ok"], self.status["agent_version"], self.status["sessions"])
+            if signature != previous:
+                previous = signature
+                self.notifier.notify()
             await asyncio.sleep(self.interval)
 
     async def poll_once(self) -> int:

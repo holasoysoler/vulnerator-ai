@@ -333,6 +333,11 @@ class OmpSessionStore:
         last_assistant: tuple[float, Any] | None = None
         parent_id: str | None = None
         first_message_seen = False
+        model: str | None = None
+        provider: str | None = None
+        input_tokens = 0
+        output_tokens = 0
+        cost_total = 0.0
 
         for _, record in _records(path):
             kind = record.get("type")
@@ -344,6 +349,26 @@ class OmpSessionStore:
                 value = record.get("title")
                 if isinstance(value, str):
                     title = value
+                continue
+            if kind == "model_change":
+                if isinstance(record.get("model"), str):
+                    model = record["model"]
+                if isinstance(record.get("provider"), str):
+                    provider = record["provider"]
+                continue
+            if kind == "model_usage":
+                if isinstance(record.get("model"), str):
+                    model = record["model"]
+                if isinstance(record.get("provider"), str):
+                    provider = record["provider"]
+                usage = record.get("usage") if isinstance(record.get("usage"), dict) else {}
+                try:
+                    input_tokens += int(usage.get("input") or 0)
+                    output_tokens += int(usage.get("output") or 0)
+                    cost = usage.get("cost") if isinstance(usage.get("cost"), dict) else {}
+                    cost_total += float(cost.get("total") or 0)
+                except (TypeError, ValueError):
+                    pass
                 continue
             if kind != "message":
                 continue
@@ -390,16 +415,25 @@ class OmpSessionStore:
             if isinstance(stop_reason, str) and stop_reason in _TERMINAL_STOP_REASONS:
                 ended_at = stamp
 
+        cwd = str(session.get("cwd") or "")
+        qualified = "%s/%s" % (provider, model) if provider and model else (model or "")
         return {
             "id": session_id,
             "title": title,
-            "cwd": str(session.get("cwd") or ""),
+            "cwd": cwd,
+            "workspace": cwd,
+            "source": "omp",
+            "model": qualified,
             "created_at": float(created_at),
+            "started_at": float(created_at),
             "last_active": float(last_active),
             "ended_at": ended_at,
             "message_count": message_count,
             "tool_call_count": tool_call_count,
             "parent_id": parent_id,
+            "input_tokens": input_tokens or None,
+            "output_tokens": output_tokens or None,
+            "cost_usd": round(cost_total, 6) if cost_total else None,
         }
 
     # -- public API --------------------------------------------------------

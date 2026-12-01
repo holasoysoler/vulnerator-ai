@@ -45,7 +45,9 @@ the account you are AUTHORIZED to audit.
 
 | Variable | Required | Where to put it / how to get it |
 | --- | --- | --- |
-| `OPENROUTER_MODEL` | No | Overrides the OpenRouter model omp reasons with. Empty = the built-in default (`mistralai/mistral-large-4-0`). **Caveat:** the project uses Mistral Large on purpose because models like Claude (`anthropic/*`) refuse the authorized-offensive pentest framing (OpenRouter/Anthropic returns "violative cyber content"); overriding with such a model may make the agent refuse to work. |
+| `OMP_MODEL` / `OMP_MODEL_SLOW` / `OMP_MODEL_SMALL` / `OMP_MODEL_FALLBACK` | No | Cloud model selectors (`openrouter/<vendor>/<model>`). Empty = DeepSeek/GLM defaults. Only Chinese vendors are allowed; non-Chinese direct providers are disabled by the generated profile. |
+| `OMP_LOCAL_BASE_URL` + `OMP_LOCAL_MODEL` | No | Set **both** to run entirely on a local OpenAI-compatible LLM (llama.cpp, vLLM, LM Studio, Ollama). Cloud fallback is disabled in this mode. |
+| `OMP_LOCAL_PROVIDER` | No | Provider id used in the generated selector (default `llamacpp`). |
 | `OMP_API_HOST_PORT` | No | HOST port where the agent's `:8642` API is published. Empty = `8642`. The container's internal port stays 8642. |
 | `VULNERATOR_MCP_HOST_PORT` | No | HOST port to publish the `vulnerator-mcp` streamable-HTTP server. By default it publishes **no** host port (internal docker network only). Set this **and** uncomment the service's `ports:` block in `docker-compose.yml` to publish on a controlled machine. |
 | `KALI_MCP_HOST_PORT` | No | HOST port where `kali-mcp` is published for host-side inspection. Empty = `8900`. |
@@ -57,10 +59,19 @@ to change them.
 
 ## Model selection
 
-omp reads `OPENROUTER_API_KEY` directly as its provider credential; the image entrypoint writes the
-model roles (`modelRoles.default`, `task`, `smol`, `slow`, `plan`, `judge`, `memory`) from
-`OPENROUTER_MODEL` or the built-in default. The stack has **no local-inference mode** (there is no local-inference path), and the migration to omp did not carry an automatic cross-provider fallback: pick the
-primary model with `OPENROUTER_MODEL`. See [`llm-fallback.md`](llm-fallback.md).
+omp reads `OPENROUTER_API_KEY` directly as its provider credential in cloud mode. The image
+entrypoint runs `docker/omp-agent/profile.py`, which writes `config.yml`/`models.yml`/`mcp.json`:
+
+- **Cloud (default):** every role is pinned to an explicit Chinese selector
+  (`modelRoles.default`, `slow`, `plan`, `task`, `advisor`, `smol`, `tiny`, `memory`, `commit`,
+  `vision`, `judge`), `disabledProviders` removes the non-Chinese direct providers, and
+  `retry.fallbackChains` is an explicit Chinese-only chain (empty for `judge`/`search`).
+- **Local (`OMP_LOCAL_BASE_URL` + `OMP_LOCAL_MODEL`):** every role uses one `models.yml` provider
+  entry (OpenAI-compatible, model discovery), and every fallback chain is empty — an unreachable
+  server can never spend on a cloud model.
+
+Change the models in `.env` and recreate `omp-agent`; the profile is generated at container start.
+See [`llm-fallback.md`](llm-fallback.md).
 
 ## Caido and the console
 

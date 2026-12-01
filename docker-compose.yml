@@ -135,8 +135,16 @@ services:
       OMP_API_SERVER_KEY: "${OMP_API_SERVER_KEY:?Missing OMP_API_SERVER_KEY - generate one with 'openssl rand -hex 32' (min 8 chars) and put it in .env}"
       # omp reads the LLM provider key from here (OpenRouter). Required in OpenRouter mode.
       OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
-      # OPTIONAL model override for every role (default: openrouter/mistralai/mistral-large-4-0).
-      OPENROUTER_MODEL: "${OPENROUTER_MODEL:-}"
+      # Model policy (Chinese only, or a local LLM). Empty => the DeepSeek defaults in
+      # docker/omp-agent/profile.py.
+      OMP_MODEL: "${OMP_MODEL:-}"
+      OMP_MODEL_SLOW: "${OMP_MODEL_SLOW:-}"
+      OMP_MODEL_SMALL: "${OMP_MODEL_SMALL:-}"
+      OMP_MODEL_FALLBACK: "${OMP_MODEL_FALLBACK:-}"
+      # Local mode: both must be set; then no cloud model is used or reachable.
+      OMP_LOCAL_BASE_URL: "${OMP_LOCAL_BASE_URL:-}"
+      OMP_LOCAL_MODEL: "${OMP_LOCAL_MODEL:-}"
+      OMP_LOCAL_PROVIDER: "${OMP_LOCAL_PROVIDER:-llamacpp}"
       # MCP servers the brain drives, by compose service DNS.
       OMP_MCP_KALI_URL: "http://kali:8900"
       OMP_MCP_PLAYWRIGHT_URL: "http://playwright-mcp:8931/mcp"

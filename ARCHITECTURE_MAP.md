@@ -17,7 +17,7 @@
 >   `env -u PYTHONPATH python3 scripts/smoke.py --tests` (or `bash scripts/run_tests.sh`).
 > - Naming convention: omp exposes the `kali` MCP tools as `mcp_kali_<tool>` and the
 >   `playwright` tools as `mcp_playwright_<tool>` (the servers are wired in
->   `docker/omp-agent/entrypoint.sh:85`).
+>   `docker/omp-agent/profile.py:1`).
 > - Ports and URLs are written as plain text (not as `path:line`) on purpose: only
 >   `file:line` references go inside backticks.
 
@@ -37,7 +37,7 @@ citations from the README and the design; the details are in the following secti
 ┌─────────────────────────────┐   ┌──────────────────────────┐
 │          omp-agent          │   │     vulnerator-mcp       │
 │  omp 19.4.0 = OODA brain    │◄──┤  front door :8700        │
-│  modelRoles (mistral-large) │   │  6 tools (section 6)     │
+│  modelRoles (DeepSeek)     │   │  6 tools (section 6)     │
 │  API bridge :8642           │   └───────────┬──────────────┘
 │  (runs + sessions)          │               │ HTTP Bearer
 └───────┬──────────────┬──────┘               ▼
@@ -118,11 +118,13 @@ runs the bridge (`docker/omp-agent/Dockerfile:46`).
 | `AGENTS.md` | `SOUL.md` + `context/AGENTS.md` | `docker/omp-agent/entrypoint.sh:28` |
 | skills | copied from `agent-ooda/skills` | `docker/omp-agent/entrypoint.sh:33` |
 | live plugin skills | `/opt/plugins/*/skill` → `$OMP_HOME/skills/<name>` (skips `*.disabled`) | `docker/omp-agent/entrypoint.sh:44` |
-| `config.yml` | `modelRoles` for default/task/smol/slow/plan/judge/memory | `docker/omp-agent/entrypoint.sh:67` |
-| `config.yml` | `tools.approvalMode: yolo` (unattended stack) | `docker/omp-agent/entrypoint.sh:76` |
-| `mcp.json` | `kali` and `playwright` servers | `docker/omp-agent/entrypoint.sh:80` |
+| `config.yml` | Chinese-only `modelRoles` + explicit `retry.fallbackChains` (or one local provider) | `docker/omp-agent/profile.py:1` |
+| `config.yml` | `tools.approvalMode: yolo` (unattended stack) | `docker/omp-agent/profile.py:1` |
+| `models.yml` | local mode: the OpenAI-compatible provider with model discovery | `docker/omp-agent/profile.py:1` |
+| `mcp.json` | `kali` and `playwright` servers | `docker/omp-agent/profile.py:1` |
 
-- Credential gate: `OPENROUTER_API_KEY` or an existing `agent.db` in the profile volume; otherwise
+- Credential gate: a local endpoint (`OMP_LOCAL_BASE_URL`+`OMP_LOCAL_MODEL`),
+  `OPENROUTER_API_KEY`, or an existing `agent.db` in the profile volume; otherwise
   the entrypoint exits 2 (`docker/omp-agent/entrypoint.sh:18`).
 - The model defaults to `openrouter/mistralai/mistral-large-4-0` and is overridden by
   `OPENROUTER_MODEL` (`docker/omp-agent/entrypoint.sh:67`; compose env at `docker-compose.yml:139`).
@@ -395,22 +397,22 @@ Format: `| key | docker-compose.yml:line |`. Source: parsed `docker-compose.yml`
 | --- | --- |
 | `kali` | `docker-compose.yml:25` |
 | `omp-agent` | `docker-compose.yml:120` |
-| `playwright-mcp` | `docker-compose.yml:171` |
-| `vulnerator-mcp` | `docker-compose.yml:214` |
-| `vulnerator-web` | `docker-compose.yml:277` |
-| `browser-view` | `docker-compose.yml:367` |
-| `caido-director` | `docker-compose.yml:410` |
-| `caido-init` | `docker-compose.yml:446` |
-| `caido` | `docker-compose.yml:460` |
+| `playwright-mcp` | `docker-compose.yml:179` |
+| `vulnerator-mcp` | `docker-compose.yml:222` |
+| `vulnerator-web` | `docker-compose.yml:285` |
+| `browser-view` | `docker-compose.yml:375` |
+| `caido-director` | `docker-compose.yml:418` |
+| `caido-init` | `docker-compose.yml:454` |
+| `caido` | `docker-compose.yml:468` |
 
 ### 12.2 Volumes (4)
 
 | Volume | File:line |
 | --- | --- |
-| `omp-data` | `docker-compose.yml:543` |
-| `kali-artifacts` | `docker-compose.yml:546` |
-| `caido-data` | `docker-compose.yml:548` |
-| `vulnerator-web-data` | `docker-compose.yml:550` |
+| `omp-data` | `docker-compose.yml:551` |
+| `kali-artifacts` | `docker-compose.yml:554` |
+| `caido-data` | `docker-compose.yml:556` |
+| `vulnerator-web-data` | `docker-compose.yml:558` |
 
 ## 13. Annex C — Tests and verification
 

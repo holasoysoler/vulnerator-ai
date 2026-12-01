@@ -303,5 +303,48 @@ class OmpSessionStoreTest(unittest.TestCase):
             self.store().messages("sess-page", order="newest")
 
 
+    def test_meta_carries_identity_usage_and_parent(self) -> None:
+        lines = [
+            record("session", id="sess-meta", timestamp="2026-12-01T09:00:00.000Z",
+                   cwd="/opt/agent"),
+            record("model_change", model="deepseek-v4-flash", resolvedModelIsFallback=False,
+                   timestamp="2026-12-01T09:00:01.000Z"),
+            record("model_usage", model="deepseek-v4-flash", provider="deepseek", purpose="chat",
+                   usage={"input": 120, "output": 340,
+                          "cost": {"input": 0.01, "output": 0.02, "total": 0.03}},
+                   timestamp="2026-12-01T09:00:02.000Z"),
+            record("message", id="m1", parentId="root", timestamp="2026-12-01T09:00:03.000Z",
+                   message={"role": "user", "content": [{"type": "text", "text": "hi"}]}),
+            record("message", id="m2", parentId="m1", timestamp="2026-12-01T09:00:04.000Z",
+                   message={"role": "assistant", "content": [{"type": "text", "text": "ok"}],
+                            "stopReason": "endTurn"}),
+        ]
+        self.make_session("meta", "2026-12-01T09-00-00_sess-meta.jsonl", lines)
+        meta = self.store().find("sess-meta")
+        assert meta is not None
+        self.assertEqual(meta["source"], "omp")
+        self.assertEqual(meta["model"], "deepseek/deepseek-v4-flash")
+        self.assertEqual(meta["started_at"], epoch("2026-12-01T09:00:00.000Z"))
+        self.assertEqual(meta["input_tokens"], 120)
+        self.assertEqual(meta["output_tokens"], 340)
+        self.assertAlmostEqual(meta["cost_usd"], 0.03)
+        self.assertEqual(meta["parent_id"], "root")
+
+    def test_subagent_parent_is_preserved(self) -> None:
+        lines = [
+            record("session", id="child-1", timestamp="2026-12-01T09:10:00.000Z", cwd="/opt/agent"),
+            record("message", id="c1", parentId="parent-sess",
+                   timestamp="2026-12-01T09:10:01.000Z",
+                   message={"role": "assistant", "content": [{"type": "text", "text": "x"}]}),
+        ]
+        self.make_session("child", "2026-12-01T09-10-00_child-1.jsonl", lines)
+        meta = self.store().find("child-1")
+        assert meta is not None
+        self.assertEqual(meta["parent_id"], "parent-sess")
+        # Without usage records the accounting stays null rather than inventing numbers.
+        self.assertIsNone(meta["input_tokens"])
+        self.assertIsNone(meta["cost_usd"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -34,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+OMP_PROFILE = ROOT / "docker" / "omp-agent" / "profile.py"
 OMP_ENTRYPOINT = ROOT / "docker" / "omp-agent" / "entrypoint.sh"
 COMPOSE = ROOT / "docker-compose.yml"
 KALI_SERVER = ROOT / "docker" / "kali" / "kali_mcp_server.py"
@@ -407,20 +408,23 @@ def check_contracts(rep: Report) -> None:
         )
         return
 
-    # --- omp entrypoint: model roles + the only two MCP servers ----------------
+    # --- omp profile generation: model roles + the only two MCP servers -------
     entrypoint = read_text_file(rep, section, OMP_ENTRYPOINT)
-    if entrypoint is not None:
+    profile = read_text_file(rep, section, OMP_PROFILE)
+    if entrypoint is not None and profile is not None:
         missing = [
             token
             for token in ("modelRoles:", "approvalMode: yolo", "http://kali:8900",
                           "http://playwright-mcp:8931/mcp", "OMP_MCP_KALI_URL",
                           "OMP_MCP_PLAYWRIGHT_URL")
-            if token not in entrypoint
+            if token not in profile
         ]
+        if "profile.py" not in entrypoint:
+            missing.append("entrypoint -> profile.py")
         if not missing:
-            rep.ok(section, "entrypoint.sh wires modelRoles + kali/playwright MCP servers")
+            rep.ok(section, "profile.py wires modelRoles + kali/playwright MCP servers")
         else:
-            rep.bad(section, f"entrypoint.sh is missing {missing}")
+            rep.bad(section, f"profile.py/entrypoint.sh is missing {missing}")
 
     compose = load_yaml_file(rep, section, COMPOSE)
     if compose is None:

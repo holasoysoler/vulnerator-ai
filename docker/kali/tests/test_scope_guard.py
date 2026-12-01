@@ -9,7 +9,7 @@ They do not import `mcp`/`anyio`: only standard library + pytest (pattern of
   4. target en allow CIDR -> allowed.
   5. host literal en allow -> allowed; un sufijo NO coincide.
   6. deny tiene prioridad sobre allow.
-  7. puerto fuera de ``ports`` -> bloquea; sin puerto con ports definido -> permitido por host.
+  7. puerto fuera de ``ports`` -> bloquea; sin puerto con ports definido -> bloquea (fail-closed).
   8. sin ``targets`` con scope activo -> bloquea.
   9. best-effort belt blocks an obvious undeclared IP; an IP in allow alone is not enough.
  10. URL normalizada (http host:3000, https IP con 443 inferido).
@@ -134,10 +134,76 @@ def test_port_outside_ports_blocks():
     assert ok.allowed is True
 
 
-def test_no_port_with_ports_defined_allowed_by_host():
+def test_no_port_with_ports_defined_blocks():
+    # The port allowlist must be enforceable: a declared target without a port is blocked
+    # (it used to pass "by host", which skipped the allowlist entirely).
     config = _cfg(allow=[{"host": "juice-shop"}], ports=[3000])
     decision = scope_guard.evaluate(config, ["juice-shop"], "nmap juice-shop")
-    assert decision.allowed is True  # sin puerto, se permite por host
+    assert decision.allowed is False
+    assert decision.violations
+
+
+def test_no_port_without_ports_configured_is_allowed():
+    # Regression guard: without 'ports', a bare host still needs no port.
+    config = _cfg(allow=[{"host": "juice-shop"}])
+    decision = scope_guard.evaluate(config, ["juice-shop"], "nmap juice-shop")
+    assert decision.allowed is True
+
+
+def test_declared_https_url_supplies_the_default_port():
+    config = _cfg(allow=[{"cidr": "10.0.0.0/24"}], ports=[443])
+    decision = scope_guard.evaluate(config, ["https://10.0.0.5"], "curl https://10.0.0.5")
+    assert decision.allowed is True
+
+
+def test_belt_url_with_disallowed_port_blocks():
+    # Declared target is allowed (:443), but the command reaches an unlisted port.
+    config = _cfg(allow=[{"cidr": "10.0.0.0/24"}], ports=[443])
+    decision = scope_guard.evaluate(
+        config, ["https://10.0.0.5"], "curl http://10.0.0.5:8080/"
+    )
+    assert decision.allowed is False
+    assert any("8080" in (v.get("reason") or "") for v in decision.violations)
+
+
+def test_invalid_url_port_blocks_instead_of_raising():
+    config = _cfg(allow=[{"host": "juice-shop"}], ports=[3000])
+    for raw in ("http://juice-shop:abc/", "http://juice-shop:99999/"):
+        decision = scope_guard.evaluate(config, [raw], "curl " + raw)
+        assert decision.allowed is False
+        assert decision.violations
+
+
+def test_malformed_ipv6_url_blocks_instead_of_raising():
+    # urlsplit() raises on an unterminated IPv6 bracket; the gate must stay structured.
+    config = _cfg(allow=[{"host": "juice-shop"}])
+    for raw in ("http://[::1", "http://[::1]:abc/"):
+        decision = scope_guard.evaluate(config, [raw], "curl " + raw)
+        assert decision.allowed is False
+        assert decision.violations
+
+
+def test_url_port_zero_blocks_instead_of_being_accepted():
+    config = _cfg(allow=[{"cidr": "10.0.0.0/24"}])
+    target = scope_guard.normalize_target("http://10.0.0.5:0/")
+    assert target.error is not None
+    decision = scope_guard.evaluate(config, ["http://10.0.0.5:0/"], "curl http://10.0.0.5:0/")
+    assert decision.allowed is False
+
+
+def test_out_of_range_hostport_blocks_instead_of_raising():
+    config = _cfg(allow=[{"cidr": "10.0.0.0/24"}])
+    decision = scope_guard.evaluate(config, ["10.0.0.5:70000"], "nmap 10.0.0.5")
+    assert decision.allowed is False
+    assert decision.violations
+
+
+def test_invalid_port_in_command_belt_blocks():
+    config = _cfg(allow=[{"cidr": "10.0.0.0/24"}], ports=[443])
+    decision = scope_guard.evaluate(
+        config, ["https://10.0.0.5"], "curl http://10.0.0.5:99999/"
+    )
+    assert decision.allowed is False
 
 
 # ------------------------------------------------------------------ 8. sin targets

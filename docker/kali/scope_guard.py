@@ -23,6 +23,9 @@ Design (decisions agreed with the operator):
   - ESTRICTO: con scope activo y SIN ``targets`` declarados -> se bloquea (no se ejecuta).
   - v1 validation: IP against allow CIDRs (``ipaddress``); hostname by LITERAL match
     (SIN DNS; un sufijo NO coincide); puertos opcionales. deny tiene PRIORIDAD sobre allow.
+  - With ``ports`` configured, every DECLARED target must carry an allowed port (fail-closed):
+    a portless target would otherwise skip the port allowlist entirely. A target whose port
+    cannot be parsed is blocked with a structured violation, never raised.
 
 File loading (I/O + parse) is separated from validation (pure logic over dicts)
 so the decision can be tested with in-memory dicts without touching the filesystem.
@@ -67,6 +70,9 @@ class Target:
     host: str
     ip: Optional[_Address] = None
     port: Optional[int] = None
+    # Set when the entry cannot be parsed/validated (malformed or out-of-range port).
+    # An errored target is always a violation: it is never silently ignored.
+    error: Optional[str] = None
 
 
 @dataclass
@@ -228,6 +234,11 @@ _SCHEME_DEFAULT_PORTS = {"http": 80, "https": 443}
 _HOSTPORT_RE = re.compile(r"^(?P<host>[^\s/:]+):(?P<port>\d{1,5})$")
 _IPV6_HOSTPORT_RE = re.compile(r"^\[(?P<host>[0-9A-Fa-f:]+)\](?::(?P<port>\d{1,5}))?$")
 
+# A TCP port must be in 1..65535; anything else is a malformed target, not a target
+# that merely fails the allowlist (an out-of-range value used to pass silently).
+def _valid_port(port: int) -> bool:
+    return 1 <= port <= 65535
+
 
 def _as_ip(host: str) -> Optional[_Address]:
     """Devuelve el objeto IP si ``host`` parsea como IP literal, o ``None`` (hostname)."""
@@ -253,11 +264,34 @@ def normalize_target(raw: str) -> Target:
 
     # URL con esquema (http/https/...): usar urlsplit para separar host/puerto.
     if "://" in token:
-        parts = urlsplit(token)
-        if parts.hostname:
-            host = parts.hostname
-            if parts.port is not None:
-                port = parts.port
+        try:
+            parts = urlsplit(token)
+            hostname = parts.hostname
+        except ValueError:
+            # urlsplit() itself rejects malformed authorities (e.g. an unterminated IPv6
+            # bracket). Like a bad port, it is a target we cannot validate: block it.
+            return Target(raw=raw, host=token, error="the URL cannot be parsed")
+        if hostname:
+            host = hostname
+            try:
+                explicit_port = parts.port
+            except ValueError:
+                # A malformed/out-of-range port is a target we cannot validate: block it
+                # instead of raising out of the gate (fail-closed, still structured).
+                return Target(
+                    raw=raw,
+                    host=host,
+                    ip=_as_ip(host),
+                    port=None,
+                    error="the URL port cannot be parsed",
+                )
+            if explicit_port is not None:
+                if not _valid_port(explicit_port):
+                    return Target(
+                        raw=raw, host=host, ip=_as_ip(host), port=None,
+                        error="port %d is outside 1..65535" % explicit_port,
+                    )
+                port = explicit_port
             elif parts.scheme in _SCHEME_DEFAULT_PORTS:
                 port = _SCHEME_DEFAULT_PORTS[parts.scheme]
         return Target(raw=raw, host=host, ip=_as_ip(host), port=port)
@@ -268,6 +302,11 @@ def normalize_target(raw: str) -> Target:
         host = m6.group("host")
         if m6.group("port"):
             port = int(m6.group("port"))
+            if not _valid_port(port):
+                return Target(
+                    raw=raw, host=host, ip=_as_ip(host), port=None,
+                    error="port %d is outside 1..65535" % port,
+                )
         return Target(raw=raw, host=host, ip=_as_ip(host), port=port)
 
     # Direct literal IP (IPv4 or IPv6 without brackets): do not split on ':' (would break IPv6).
@@ -280,6 +319,11 @@ def normalize_target(raw: str) -> Target:
     if mhp:
         host = mhp.group("host")
         port = int(mhp.group("port"))
+        if not _valid_port(port):
+            return Target(
+                raw=raw, host=host, ip=_as_ip(host), port=None,
+                error="port %d is outside 1..65535" % port,
+            )
         return Target(raw=raw, host=host, ip=_as_ip(host), port=port)
 
     # Hostname literal (o lo que quede): sin puerto.
@@ -342,8 +386,12 @@ def _check_target(config: ScopeConfig, target: Target) -> Optional[dict[str, Any
     """Evaluates a target against the scope. Returns a violation (dict) or ``None`` if it passes.
 
     Orden: deny PRIMERO (prioridad); luego allow (IP en cidr O host literal); luego ports
-    (solo si el target trae puerto y hay ``ports`` definido).
+    (with ``ports`` configured, the declared target must carry an allowed port).
     """
+    # A target we could not parse (bad/out-of-range port) can never be validated: block it.
+    if target.error:
+        return {"target": target.raw, "reason": "invalid target: %s" % target.error}
+
     # deny tiene prioridad: si cae en deny -> fuera de scope.
     if target.ip is not None and _in_cidrs(target.ip, config.deny_cidrs):
         return {"target": target.raw, "reason": "target en deny (CIDR)"}
@@ -359,12 +407,22 @@ def _check_target(config: ScopeConfig, target: Target) -> Optional[dict[str, Any
     if not in_allow:
         return {"target": target.raw, "reason": "target fuera de allow"}
 
-    # ports (opcional): solo se exige si el target trae puerto y hay ports definido.
-    if config.ports is not None and target.port is not None and target.port not in config.ports:
-        return {
-            "target": target.raw,
-            "reason": "puerto %d fuera de ports permitidos" % target.port,
-        }
+    # ports (optional): when configured it is an allowlist for the DECLARED target, so a
+    # target without a port is a violation (otherwise the port list is unenforceable).
+    if config.ports is not None:
+        if target.port is None:
+            return {
+                "target": target.raw,
+                "reason": (
+                    "target has no port while 'ports' is configured; declare host:port "
+                    "or a URL"
+                ),
+            }
+        if target.port not in config.ports:
+            return {
+                "target": target.raw,
+                "reason": "puerto %d fuera de ports permitidos" % target.port,
+            }
 
     return None
 
@@ -383,8 +441,9 @@ def evaluate(
          DEBE declarar los destinos del comando.
       3. Each declared target is normalized and evaluated (``_check_target``). Any target
          outside scope adds a violation.
-      4. EXTRA BELT: targets extracted from the command that fall in deny, or are IPs and
-         fall in no allow, add a violation. They never approve on their own.
+      4. EXTRA BELT: targets extracted from the command that fall in deny, are IPs and
+         fall in no allow, carry a disallowed port, or cannot be parsed, add a violation.
+         They never approve on their own.
       5. If there is any violation -> ``allowed=False``.
     """
     if not is_enforcing(config):
@@ -415,6 +474,14 @@ def evaluate(
 
     # (4) Extra belt: only BLOCKS obvious targets from the command, never approves.
     for extracted in extract_targets_from_command(command):
+        if extracted.error:
+            violations.append(
+                {
+                    "target": extracted.raw,
+                    "reason": "invalid target detected in the command: %s" % extracted.error,
+                }
+            )
+            continue
         if extracted.ip is not None and _in_cidrs(extracted.ip, config.deny_cidrs):
             violations.append(
                 {
@@ -431,6 +498,21 @@ def evaluate(
                         "IP detected in the command outside allow (declare it in "
                         "'targets' si es intencionada)"
                     ),
+                }
+            )
+            continue
+        # Ports, when configured, also constrain belt targets that carry one (a URL with an
+        # explicit port). A bare IP mention carries no port, so the belt cannot verify the
+        # port the command will use: the declared target stays the source of truth there.
+        if (
+            config.ports is not None
+            and extracted.port is not None
+            and extracted.port not in config.ports
+        ):
+            violations.append(
+                {
+                    "target": extracted.raw,
+                    "reason": "port %d is outside the allowed ports" % extracted.port,
                 }
             )
 

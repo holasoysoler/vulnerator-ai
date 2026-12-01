@@ -56,10 +56,11 @@ def test_host_fuera_de_allow_se_bloquea():
     assert _allowed("http://otro-host:3000/") is False
 
 
-def test_el_host_solo_perderia_el_puerto():
-    # Documents WHY scheme://host:port is declared: host-only is allowed "by host".
+def test_host_only_is_blocked_while_ports_is_configured():
+    # Declaring only the host cannot bypass the port allowlist any more: with 'ports'
+    # configured, a declared target with no port is a violation (fail-closed).
     d = scope_guard.evaluate(_config(), ["juice-shop"], "caido_request x")
-    assert d.allowed is True
+    assert d.allowed is False
 
 
 def _allowed_with(scope: dict, url: str) -> bool:

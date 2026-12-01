@@ -167,6 +167,12 @@ gen_secret() { openssl rand -hex 32; }
 # for the three managed keys. Every other variable stays as-is (defaults/empty).
 # awk receives the values via -v so they are never interpolated into the program,
 # avoiding any injection coming from the user-supplied API key.
+# Reads one key from an existing .env (empty when the file or key is absent).
+env_get() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1
+}
+
 build_env() {
   local openrouter_key="$1" agent_key="$2" mcp_token="$3"
   # Optional recon keys (may be empty); passed through to .env as-is.

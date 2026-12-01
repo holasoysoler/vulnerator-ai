@@ -16,6 +16,6 @@
     { "cidr": "10.0.0.1/32" }
   ],
 
-  "_comment_ports": "OPCIONAL. Si defines 'ports', solo esos puertos se permiten CUANDO el target trae puerto (p. ej. http://juice-shop:3000). Si el target no trae puerto, se permite por host. Si omites 'ports', cualquier puerto de un host permitido vale. Ejemplo: [80, 443, 3000, 8080].",
+  "_comment_ports": "OPTIONAL. When 'ports' is set, every DECLARED target must carry one of these ports (fail-closed): a target with no port is blocked, so declare host:port or a URL (http/https supply the default 80/443). Without 'ports', any port of an allowed host is accepted. Example: [80, 443, 3000, 8080].",
   "ports": [80, 443, 3000, 8080]
 }

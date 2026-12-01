@@ -36,8 +36,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from acp import AcpClient, AcpError
 from omp_sessions import OmpSessionStore
+from run_events import TERMINAL_EVENT, EventBuffer
 
-TERMINAL_EVENT = "run.completed"
 PORT = int(os.environ.get("OMP_PORT", "8642"))
 API_KEY = os.environ.get("OMP_API_SERVER_KEY", "")
 SESSIONS_ROOT = Path(os.environ.get("OMP_SESSIONS_ROOT", "/root/.omp/agent/sessions"))
@@ -72,29 +72,16 @@ class Run:
         self.usage: dict[str, Any] | None = None
         self.created_at = _now()
         self.updated_at = self.created_at
-        self.events: list[dict[str, Any]] = []
-        self._seq = 0
+        self._buffer = EventBuffer(run_id, max_events=MAX_EVENTS_PER_RUN)
         self._steer: list[str] = []
         self._task: asyncio.Task | None = None
-        self._cond = asyncio.Condition()
         self._text = text
 
     # --- events ---------------------------------------------------------
     async def emit(self, event: str, **fields: Any) -> None:
-        if len(self.events) >= MAX_EVENTS_PER_RUN:
-            return
-        self._seq += 1
-        payload = {
-            "seq": self._seq,
-            "event": event,
-            "run_id": self.run_id,
-            "timestamp": _now(),
-            **fields,
-        }
-        self.events.append(payload)
-        self.updated_at = payload["timestamp"]
-        async with self._cond:
-            self._cond.notify_all()
+        payload = await self._buffer.emit(event, **fields)
+        if payload is not None:
+            self.updated_at = payload["timestamp"]
 
     async def snapshot(self) -> dict[str, Any]:
         doc = {
@@ -123,30 +110,10 @@ class Run:
 
     async def wait_events(self, after_seq: int) -> AsyncIterator[dict[str, Any]]:
         """Yield events with seq > after_seq, waiting for new ones, until terminal."""
-        index = 0
-        delivered_seq = after_seq
-        while True:
-            while index < len(self.events):
-                event = self.events[index]
-                index += 1
-                if event["seq"] > delivered_seq:
-                    delivered_seq = event["seq"]
-                    yield event
-                    if event["event"] == TERMINAL_EVENT:
-                        return
-            if self.completed:
-                # terminal without a terminal event (crash path): synthesize it
-                if delivered_seq < self._seq or not self.events:
-                    yield {
-                        "seq": self._seq + 1,
-                        "event": TERMINAL_EVENT,
-                        "run_id": self.run_id,
-                        "timestamp": _now(),
-                    }
-                return
-            async with self._cond:
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(self._cond.wait(), timeout=15.0)
+        async for event in self._buffer.wait_events(
+            after_seq, lambda: self.completed
+        ):
+            yield event
 
 
 class Registry:

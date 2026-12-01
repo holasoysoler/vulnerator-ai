@@ -264,9 +264,15 @@ def normalize_target(raw: str) -> Target:
 
     # URL con esquema (http/https/...): usar urlsplit para separar host/puerto.
     if "://" in token:
-        parts = urlsplit(token)
-        if parts.hostname:
-            host = parts.hostname
+        try:
+            parts = urlsplit(token)
+            hostname = parts.hostname
+        except ValueError:
+            # urlsplit() itself rejects malformed authorities (e.g. an unterminated IPv6
+            # bracket). Like a bad port, it is a target we cannot validate: block it.
+            return Target(raw=raw, host=token, error="the URL cannot be parsed")
+        if hostname:
+            host = hostname
             try:
                 explicit_port = parts.port
             except ValueError:
@@ -280,6 +286,11 @@ def normalize_target(raw: str) -> Target:
                     error="the URL port cannot be parsed",
                 )
             if explicit_port is not None:
+                if not _valid_port(explicit_port):
+                    return Target(
+                        raw=raw, host=host, ip=_as_ip(host), port=None,
+                        error="port %d is outside 1..65535" % explicit_port,
+                    )
                 port = explicit_port
             elif parts.scheme in _SCHEME_DEFAULT_PORTS:
                 port = _SCHEME_DEFAULT_PORTS[parts.scheme]

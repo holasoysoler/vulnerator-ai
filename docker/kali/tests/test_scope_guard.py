@@ -174,6 +174,23 @@ def test_invalid_url_port_blocks_instead_of_raising():
         assert decision.violations
 
 
+def test_malformed_ipv6_url_blocks_instead_of_raising():
+    # urlsplit() raises on an unterminated IPv6 bracket; the gate must stay structured.
+    config = _cfg(allow=[{"host": "juice-shop"}])
+    for raw in ("http://[::1", "http://[::1]:abc/"):
+        decision = scope_guard.evaluate(config, [raw], "curl " + raw)
+        assert decision.allowed is False
+        assert decision.violations
+
+
+def test_url_port_zero_blocks_instead_of_being_accepted():
+    config = _cfg(allow=[{"cidr": "10.0.0.0/24"}])
+    target = scope_guard.normalize_target("http://10.0.0.5:0/")
+    assert target.error is not None
+    decision = scope_guard.evaluate(config, ["http://10.0.0.5:0/"], "curl http://10.0.0.5:0/")
+    assert decision.allowed is False
+
+
 def test_out_of_range_hostport_blocks_instead_of_raising():
     config = _cfg(allow=[{"cidr": "10.0.0.0/24"}])
     decision = scope_guard.evaluate(config, ["10.0.0.5:70000"], "nmap 10.0.0.5")
